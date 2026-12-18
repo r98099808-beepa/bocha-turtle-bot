@@ -505,8 +505,8 @@ openBlock(client, p, currentChestPos);
                     }
                 }
             }
-            if (bottleCount < 3) {
-                if (BotUtils.countWaterBottles(p) == 0) {
+            if (bottleCount < 3 && BotUtils.countWaterBottles(p) > 0) {
+                if (bottleCount == 0 && BotUtils.countWaterBottles(p) == 0) {
                     p.closeContainer(); cooldown = 5; state = State.DECIDE; return;
                 }
                 for (int s = 0; s < 3; s++) {
