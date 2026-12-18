@@ -1,0 +1,31 @@
+{
+"schemaVersion": 1,
+"id": "by_roma_brew",
+"version": "3.0.0",
+"name": "by_roma_brew",
+"description": "Автоматический алхимический бот by Xx_20roma10_xX.",
+"authors": [
+"Xx_20roma10_xX"
+],
+"license": "CC0-1.0",
+"icon": "assets/modid/icon.png",
+"environment": "client",
+"entrypoints": {
+"client": [
+"com.example.turtlefarmer.TurtleFarmerClient"
+]
+},
+"mixins": [
+"modid.mixins.json",
+{
+"config": "modid.client.mixins.json",
+"environment": "client"
+}
+],
+"depends": {
+"fabricloader": ">=0.16.0",
+"minecraft": "~1.21",
+"java": ">=21",
+"fabric-api": "*"
+}
+}
