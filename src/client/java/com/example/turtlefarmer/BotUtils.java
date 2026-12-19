@@ -4,25 +4,20 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.ClickType;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.item.*;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
 import java.util.function.Predicate;
 
 public class BotUtils {
-    private static int stuckTicks = 0;
-    private static Vec3 lastPos = Vec3.ZERO;
-
     public static int countItem(LocalPlayer p, Item item) {
         int t = 0;
         for (int i = 0; i < 36; i++) if (p.getInventory().getItem(i).is(item)) t += p.getInventory().getItem(i).getCount();
@@ -65,9 +60,7 @@ public class BotUtils {
     }
 
     public static boolean isAnyFinishedPotion(ItemStack s) {
-        for (BotConfig.PotionType t : BotConfig.PotionType.values()) {
-            if (isBrewCompleteFor(s, t)) return true;
-        }
+        for (BotConfig.PotionType t : BotConfig.PotionType.values()) if (isBrewCompleteFor(s, t)) return true;
         return false;
     }
 
@@ -76,7 +69,6 @@ public class BotUtils {
         for (int i = 0; i < 36; i++) if (isAnyFinishedPotion(p.getInventory().getItem(i))) t += p.getInventory().getItem(i).getCount();
         return t;
     }
-
     public static BlockPos findBlock(Minecraft c, LocalPlayer p, AABB b, Predicate<BlockPos> f) {
         BlockPos best = null;
         double dist = Double.MAX_VALUE;
@@ -98,72 +90,69 @@ public class BotUtils {
         return list;
     }
 
-    public static BlockPos findMatureWart(Minecraft c, LocalPlayer p, AABB b) {
+    public static BlockPos findNamedBarrel(Minecraft c, LocalPlayer p, AABB b, String name, Set<BlockPos> exclude) {
         return findBlock(c, p, b, pos -> {
-            var st = c.level.getBlockState(pos);
-            return st.is(Blocks.NETHER_WART) && st.getValue(NetherWartBlock.AGE) >= 3;
-        });
-    }
-
-    public static BlockPos findEmptySoulSand(Minecraft c, LocalPlayer p, AABB b) {
-        return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.SOUL_SAND) && c.level.getBlockState(pos.above()).isAir());
-    }
-
-    public static BlockPos findSugarCane(Minecraft c, LocalPlayer p, AABB b) {
-        return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.SUGAR_CANE) && c.level.getBlockState(pos.below()).is(Blocks.SUGAR_CANE));
-    }
-
-    public static BlockPos findAvailableStorage(Minecraft c, LocalPlayer p, AABB b, Set<BlockPos> fullStorages) {
-        BlockPos bocha = findBlock(c, p, b, pos -> {
-            if (fullStorages.contains(pos)) return false;
+            if (exclude != null && exclude.contains(pos)) return false;
             if (c.level.getBlockState(pos).getBlock() instanceof BarrelBlock) {
                 BlockEntity be = c.level.getBlockEntity(pos);
-                return be instanceof BarrelBlockEntity barrel && barrel.hasCustomName() && "bocha".equals(barrel.getCustomName().getString());
+                return be instanceof BarrelBlockEntity barrel && barrel.hasCustomName() && name.equals(barrel.getCustomName().getString());
             }
             return false;
         });
+    }
+
+    public static BlockPos findAvailableStorage(Minecraft c, LocalPlayer p, AABB b, Set<BlockPos> fullStorages) {
+        BlockPos bocha = findNamedBarrel(c, p, b, "bocha", fullStorages);
         if (bocha != null) return bocha;
         return findBlock(c, p, b, pos -> !fullStorages.contains(pos) && c.level.getBlockState(pos).getBlock() instanceof ShulkerBoxBlock);
     }
 
+    public static BlockPos findMatureWart(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.NETHER_WART) && c.level.getBlockState(pos).getValue(NetherWartBlock.AGE) >= 3); }
+    public static BlockPos findEmptySoulSand(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.SOUL_SAND) && c.level.getBlockState(pos.above()).isAir()); }
+    public static BlockPos findSugarCane(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.SUGAR_CANE) && c.level.getBlockState(pos.below()).is(Blocks.SUGAR_CANE)); }
     public static BlockPos findChest(Minecraft c, LocalPlayer p, AABB b, Set<BlockPos> checked) { return findBlock(c, p, b, pos -> !checked.contains(pos) && c.level.getBlockState(pos).getBlock() instanceof ChestBlock); }
     public static BlockPos findCraftingTable(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)); }
     public static BlockPos findWater(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.WATER) || c.level.getBlockState(pos).is(Blocks.WATER_CAULDRON)); }
+    public static BlockPos findSpawner(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.SPAWNER)); }
 
-    public static void moveTowards(Minecraft c, LocalPlayer p, Vec3 t, double stop) {
-        smoothLookAt(p, new Vec3(t.x, p.getEyeY(), t.z), 16.0F);
-        if (p.distanceToSqr(t.x, p.getY(), t.z) > stop * stop) {
-            c.options.keyUp.setDown(true);
-            if (p.position().distanceToSqr(lastPos) < 0.002) stuckTicks++;
-            else stuckTicks = 0;
-            lastPos = p.position();
-            c.options.keyJump.setDown((p.horizontalCollision || stuckTicks > 25) && p.onGround());
-            c.options.keyRight.setDown(stuckTicks > 40 && stuckTicks < 55);
-            if (stuckTicks >= 55) stuckTicks = 0;
-        } else stopMove(c);
+    public static boolean isTargetOre(BlockState st) {
+        Block bl = st.getBlock();
+        if (BotConfig.mineDiamond && (bl == Blocks.DIAMOND_ORE || bl == Blocks.DEEPSLATE_DIAMOND_ORE)) return true;
+        if (BotConfig.mineDebris && bl == Blocks.ANCIENT_DEBRIS) return true;
+        if (BotConfig.mineGold && (bl == Blocks.GOLD_ORE || bl == Blocks.DEEPSLATE_GOLD_ORE || bl == Blocks.NETHER_GOLD_ORE)) return true;
+        if (BotConfig.mineIron && (bl == Blocks.IRON_ORE || bl == Blocks.DEEPSLATE_IRON_ORE)) return true;
+        if (BotConfig.mineRedstone && (bl == Blocks.REDSTONE_ORE || bl == Blocks.DEEPSLATE_REDSTONE_ORE)) return true;
+        return BotConfig.mineQuartz && bl == Blocks.NETHER_QUARTZ_ORE;
+    }
+
+    public static void selectBestTool(LocalPlayer p, BlockState state) {
+        float bestSpeed = 1.0F;
+        int bestSlot = p.getInventory().selected;
+        for (int i = 0; i < 9; i++) {
+            ItemStack st = p.getInventory().getItem(i);
+            if (st.isDamageableItem() && st.getMaxDamage() - st.getDamageValue() <= 12) continue;
+            float sp = st.getDestroySpeed(state);
+            if (sp > bestSpeed) { bestSpeed = sp; bestSlot = i; }
+        }
+        p.getInventory().selected = bestSlot;
+    }
+
+    public static void selectBestSword(LocalPlayer p) {
+        int bestSlot = p.getInventory().selected;
+        int bestScore = 0;
+        for (int i = 0; i < 9; i++) {
+            Item it = p.getInventory().getItem(i).getItem();
+            int score = (it == Items.NETHERITE_SWORD) ? 5 : (it == Items.DIAMOND_SWORD) ? 4 : (it == Items.IRON_SWORD) ? 3 : (it == Items.STONE_SWORD) ? 2 : 0;
+            if (score > bestScore) { bestScore = score; bestSlot = i; }
+        }
+        p.getInventory().selected = bestSlot;
     }
 
     public static void stopMove(Minecraft c) {
         c.options.keyUp.setDown(false);
         c.options.keyJump.setDown(false);
         c.options.keyRight.setDown(false);
-        stuckTicks = 0;
-    }
-
-    public static boolean smoothLookAt(LocalPlayer p, Vec3 t, float maxTurn) {
-        double dx = t.x - p.getX(), dy = t.y - p.getEyeY(), dz = t.z - p.getZ(), xz = Math.sqrt(dx * dx + dz * dz);
-        float targetYaw = (float)(Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
-        float targetPitch = (float)(-(Mth.atan2(dy, xz) * (180.0 / Math.PI)));
-        float yawDiff = Mth.wrapDegrees(targetYaw - p.getYRot());
-        float pitchDiff = Mth.wrapDegrees(targetPitch - p.getXRot());
-        float limit = Math.min(maxTurn, 6.0F);
-        float stepYaw = Mth.clamp(yawDiff * 0.28F, -limit, limit);
-        float stepPitch = Mth.clamp(pitchDiff * 0.28F, -limit, limit);
-        if (Math.abs(stepYaw) < 0.4F && Math.abs(yawDiff) >= 0.4F) stepYaw = Math.copySign(0.4F, yawDiff);
-        if (Math.abs(stepPitch) < 0.4F && Math.abs(pitchDiff) >= 0.4F) stepPitch = Math.copySign(0.4F, pitchDiff);
-        p.setYRot(p.getYRot() + stepYaw);
-        p.setXRot(Mth.clamp(p.getXRot() + stepPitch, -90.0F, 90.0F));
-        return Math.abs(yawDiff) < 10.0F && Math.abs(pitchDiff) < 10.0F;
+        c.options.keyShift.setDown(false);
     }
 
     public static boolean selectHotbar(LocalPlayer p, Item item) {
