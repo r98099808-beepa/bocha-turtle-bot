@@ -51,6 +51,8 @@ public class BotConfig {
 
     public static boolean autoLeaveEnabled = true;
     public static boolean antiTntEnabled = true;
+    public static boolean autoDefense = false;
+    public static boolean defendPlayers = true;
     public static int distTopGear = 65;
     public static int distMidGear = 35;
     public static int distNaked = 12;
@@ -62,6 +64,18 @@ public class BotConfig {
 
     public static BlockPos minePos1 = null, minePos2 = null;
     public static boolean mineDiamond = true, mineDebris = true, mineGold = false, mineIron = false, mineRedstone = false, mineQuartz = false;
+
+    
+    public static String anticheatPreset = "GrimAC";
+    public static boolean moveFix = true, cameraJitter = true, sprintFix = true;
+    public static float rotationSpeed = 9.0F;
+    public static int clickDelayTicks = 3;
+    public static void cycleAnticheatPreset() {
+        if ("GrimAC".equals(anticheatPreset)) { anticheatPreset = "Matrix"; rotationSpeed = 11.0F; clickDelayTicks = 2; }
+        else if ("Matrix".equals(anticheatPreset)) { anticheatPreset = "Legit"; rotationSpeed = 6.0F; clickDelayTicks = 5; }
+        else { anticheatPreset = "GrimAC"; rotationSpeed = 9.0F; clickDelayTicks = 3; }
+        moveFix = cameraJitter = sprintFix = true;
+    }
 
     public static boolean showHud = true, showChunkBorder = true;
     public static int completedCount = 0;

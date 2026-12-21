@@ -149,7 +149,7 @@ public class BotUtils {
     }
 
     public static void stopMove(Minecraft c) {
-        c.options.keyUp.setDown(false);
+        RotationUtils.resetMove(c);
         c.options.keyJump.setDown(false);
         c.options.keyRight.setDown(false);
         c.options.keyShift.setDown(false);

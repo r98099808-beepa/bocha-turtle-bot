@@ -1,0 +1,1650 @@
+==> src/client/java/com/example/client/ExampleModClient.java <==
+package com.example.client;
+
+import net.fabricmc.api.ClientModInitializer;
+
+public class ExampleModClient implements ClientModInitializer {
+	@Override
+	public void onInitializeClient() {
+		// This entrypoint is suitable for setting up client-specific logic, such as rendering.
+	}
+}
+==> src/client/java/com/example/client/mixin/ExampleClientMixin.java <==
+package com.example.client.mixin;
+
+import net.minecraft.client.Minecraft;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(Minecraft.class)
+public class ExampleClientMixin {
+	@Inject(at = @At("HEAD"), method = "run")
+	private void init(CallbackInfo info) {
+		// This code is injected into the start of Minecraft.run()V
+	}
+}
+==> src/client/java/com/example/turtlefarmer/BotUtils.java <==
+package com.example.turtlefarmer;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.*;
+import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import java.util.*;
+import java.util.function.Predicate;
+
+public class BotUtils {
+    public static int countItem(LocalPlayer p, Item item) {
+        int t = 0;
+        for (int i = 0; i < 36; i++) if (p.getInventory().getItem(i).is(item)) t += p.getInventory().getItem(i).getCount();
+        return t;
+    }
+
+    public static int countWaterBottles(LocalPlayer p) {
+        int t = 0;
+        for (int i = 0; i < 36; i++) if (isWaterBottle(p.getInventory().getItem(i))) t += p.getInventory().getItem(i).getCount();
+        return t;
+    }
+
+    public static boolean isWaterBottle(ItemStack s) {
+        if (!s.is(Items.POTION)) return false;
+        PotionContents c = s.get(DataComponents.POTION_CONTENTS);
+        if (c == null || c.is(Potions.WATER)) return true;
+        String name = s.getHoverName().getString().toLowerCase();
+        if (name.contains("вод") || name.contains("water")) return true;
+        return !c.hasEffects() && c.potion().isEmpty();
+    }
+
+    public static boolean isPotionOfType(ItemStack s, BotConfig.PotionType type) {
+        if (!s.is(Items.POTION) && !s.is(Items.SPLASH_POTION)) return false;
+        PotionContents c = s.get(DataComponents.POTION_CONTENTS);
+        if (c == null) return false;
+        return switch (type) {
+            case TURTLE -> c.is(Potions.TURTLE_MASTER) || c.is(Potions.LONG_TURTLE_MASTER) || c.is(Potions.STRONG_TURTLE_MASTER);
+            case SPEED -> c.is(Potions.SWIFTNESS) || c.is(Potions.LONG_SWIFTNESS) || c.is(Potions.STRONG_SWIFTNESS);
+            case STRENGTH -> c.is(Potions.STRENGTH) || c.is(Potions.LONG_STRENGTH) || c.is(Potions.STRONG_STRENGTH);
+            case FIRE_RESISTANCE -> c.is(Potions.FIRE_RESISTANCE) || c.is(Potions.LONG_FIRE_RESISTANCE);
+        };
+    }
+
+    public static boolean isBrewCompleteFor(ItemStack s, BotConfig.PotionType type) {
+        if (!isPotionOfType(s, type)) return false;
+        if (BotConfig.splash && !s.is(Items.SPLASH_POTION)) return false;
+        PotionContents c = s.get(DataComponents.POTION_CONTENTS);
+        if (c == null) return false;
+        BotConfig.BrewMode m = BotConfig.getModeFor(type);
+        if (m == BotConfig.BrewMode.STRONG) return c.is(Potions.STRONG_TURTLE_MASTER) || c.is(Potions.STRONG_SWIFTNESS) || c.is(Potions.STRONG_STRENGTH);
+        if (m == BotConfig.BrewMode.EXTENDED) return c.is(Potions.LONG_TURTLE_MASTER) || c.is(Potions.LONG_SWIFTNESS) || c.is(Potions.LONG_STRENGTH) || c.is(Potions.LONG_FIRE_RESISTANCE);
+        return true;
+    }
+
+    public static boolean isAnyFinishedPotion(ItemStack s) {
+        for (BotConfig.PotionType t : BotConfig.PotionType.values()) if (isBrewCompleteFor(s, t)) return true;
+        return false;
+    }
+
+    public static int countFinishedPotions(LocalPlayer p) {
+        int t = 0;
+        for (int i = 0; i < 36; i++) if (isAnyFinishedPotion(p.getInventory().getItem(i))) t += p.getInventory().getItem(i).getCount();
+        return t;
+    }
+    public static BlockPos findBlock(Minecraft c, LocalPlayer p, AABB b, Predicate<BlockPos> f) {
+        BlockPos best = null;
+        double dist = Double.MAX_VALUE;
+        for (BlockPos pos : BlockPos.betweenClosed((int)Math.floor(b.minX), (int)Math.floor(b.minY), (int)Math.floor(b.minZ), (int)Math.floor(b.maxX)-1, (int)Math.floor(b.maxY), (int)Math.floor(b.maxZ)-1)) {
+            if (f.test(pos)) {
+                double d = p.distanceToSqr(Vec3.atCenterOf(pos));
+                if (d < dist) { dist = d; best = pos.immutable(); }
+            }
+        }
+        return best;
+    }
+
+    public static List<BlockPos> findAllBrewingStands(Minecraft c, LocalPlayer p, AABB b) {
+        List<BlockPos> list = new ArrayList<>();
+        for (BlockPos pos : BlockPos.betweenClosed((int)Math.floor(b.minX), (int)Math.floor(b.minY), (int)Math.floor(b.minZ), (int)Math.floor(b.maxX)-1, (int)Math.floor(b.maxY), (int)Math.floor(b.maxZ)-1)) {
+            if (c.level.getBlockState(pos).is(Blocks.BREWING_STAND)) list.add(pos.immutable());
+        }
+        list.sort(Comparator.comparingDouble(pos -> p.distanceToSqr(Vec3.atCenterOf(pos))));
+        return list;
+    }
+
+    public static BlockPos findNamedBarrel(Minecraft c, LocalPlayer p, AABB b, String name, Set<BlockPos> exclude) {
+        return findBlock(c, p, b, pos -> {
+            if (exclude != null && exclude.contains(pos)) return false;
+            if (c.level.getBlockState(pos).getBlock() instanceof BarrelBlock) {
+                BlockEntity be = c.level.getBlockEntity(pos);
+                return be instanceof BarrelBlockEntity barrel && barrel.hasCustomName() && name.equals(barrel.getCustomName().getString());
+            }
+            return false;
+        });
+    }
+
+    public static BlockPos findAvailableStorage(Minecraft c, LocalPlayer p, AABB b, Set<BlockPos> fullStorages) {
+        BlockPos bocha = findNamedBarrel(c, p, b, "bocha", fullStorages);
+        if (bocha != null) return bocha;
+        return findBlock(c, p, b, pos -> !fullStorages.contains(pos) && c.level.getBlockState(pos).getBlock() instanceof ShulkerBoxBlock);
+    }
+
+    public static BlockPos findMatureWart(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.NETHER_WART) && c.level.getBlockState(pos).getValue(NetherWartBlock.AGE) >= 3); }
+    public static BlockPos findEmptySoulSand(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.SOUL_SAND) && c.level.getBlockState(pos.above()).isAir()); }
+    public static BlockPos findSugarCane(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.SUGAR_CANE) && c.level.getBlockState(pos.below()).is(Blocks.SUGAR_CANE)); }
+    public static BlockPos findChest(Minecraft c, LocalPlayer p, AABB b, Set<BlockPos> checked) { return findBlock(c, p, b, pos -> !checked.contains(pos) && c.level.getBlockState(pos).getBlock() instanceof ChestBlock); }
+    public static BlockPos findCraftingTable(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.CRAFTING_TABLE)); }
+    public static BlockPos findWater(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.WATER) || c.level.getBlockState(pos).is(Blocks.WATER_CAULDRON)); }
+    public static BlockPos findSpawner(Minecraft c, LocalPlayer p, AABB b) { return findBlock(c, p, b, pos -> c.level.getBlockState(pos).is(Blocks.SPAWNER)); }
+
+    public static boolean isTargetOre(BlockState st) {
+        Block bl = st.getBlock();
+        if (BotConfig.mineDiamond && (bl == Blocks.DIAMOND_ORE || bl == Blocks.DEEPSLATE_DIAMOND_ORE)) return true;
+        if (BotConfig.mineDebris && bl == Blocks.ANCIENT_DEBRIS) return true;
+        if (BotConfig.mineGold && (bl == Blocks.GOLD_ORE || bl == Blocks.DEEPSLATE_GOLD_ORE || bl == Blocks.NETHER_GOLD_ORE)) return true;
+        if (BotConfig.mineIron && (bl == Blocks.IRON_ORE || bl == Blocks.DEEPSLATE_IRON_ORE)) return true;
+        if (BotConfig.mineRedstone && (bl == Blocks.REDSTONE_ORE || bl == Blocks.DEEPSLATE_REDSTONE_ORE)) return true;
+        return BotConfig.mineQuartz && bl == Blocks.NETHER_QUARTZ_ORE;
+    }
+
+    public static void selectBestTool(LocalPlayer p, BlockState state) {
+        float bestSpeed = 1.0F;
+        int bestSlot = p.getInventory().selected;
+        for (int i = 0; i < 9; i++) {
+            ItemStack st = p.getInventory().getItem(i);
+            if (st.isDamageableItem() && st.getMaxDamage() - st.getDamageValue() <= 12) continue;
+            float sp = st.getDestroySpeed(state);
+            if (sp > bestSpeed) { bestSpeed = sp; bestSlot = i; }
+        }
+        p.getInventory().selected = bestSlot;
+    }
+
+    public static void selectBestSword(LocalPlayer p) {
+        int bestSlot = p.getInventory().selected;
+        int bestScore = 0;
+        for (int i = 0; i < 9; i++) {
+            Item it = p.getInventory().getItem(i).getItem();
+            int score = (it == Items.NETHERITE_SWORD) ? 5 : (it == Items.DIAMOND_SWORD) ? 4 : (it == Items.IRON_SWORD) ? 3 : (it == Items.STONE_SWORD) ? 2 : 0;
+            if (score > bestScore) { bestScore = score; bestSlot = i; }
+        }
+        p.getInventory().selected = bestSlot;
+    }
+
+    public static void stopMove(Minecraft c) {
+        c.options.keyUp.setDown(false);
+        c.options.keyJump.setDown(false);
+        c.options.keyRight.setDown(false);
+        c.options.keyShift.setDown(false);
+    }
+
+    public static boolean selectHotbar(LocalPlayer p, Item item) {
+        Minecraft mc = Minecraft.getInstance();
+        for (int i = 0; i < 9; i++) if (p.getInventory().getItem(i).is(item)) { p.getInventory().selected = i; return true; }
+        if (mc.gameMode != null) {
+            for (int i = 9; i < 36; i++) {
+                if (p.getInventory().getItem(i).is(item)) {
+                    mc.gameMode.handleInventoryMouseClick(p.inventoryMenu.containerId, i, p.getInventory().selected, ClickType.SWAP, p);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+}
+
+==> src/client/java/com/example/turtlefarmer/ConfigManager.java <==
+package com.example.turtlefarmer;
+
+import com.google.gson.*;
+import net.fabricmc.loader.api.FabricLoader;
+import java.nio.file.*;
+import java.util.*;
+
+public class ConfigManager {
+    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("by_roma_brew.json");
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    public static final Map<String, JsonObject> PROFILES = new LinkedHashMap<>();
+
+    public static void init() {
+        try {
+            if (!Files.exists(FILE)) { saveProfile("По умолчанию"); return; }
+            JsonObject root = JsonParser.parseString(Files.readString(FILE)).getAsJsonObject();
+            if (root.has("bindKey")) BotConfig.bindKey = root.get("bindKey").getAsInt();
+            if (root.has("bindModifier")) BotConfig.bindModifier = root.get("bindModifier").getAsInt();
+            if (root.has("customLeaveCmd")) BotConfig.customLeaveCmd = root.get("customLeaveCmd").getAsString(); if (root.has("defenderNick")) BotConfig.defenderNick = root.get("defenderNick").getAsString();
+            if (root.has("friendsRaw")) BotConfig.friendsRaw = root.get("friendsRaw").getAsString();
+            if (root.has("profiles")) {
+                PROFILES.clear();
+                JsonObject profs = root.getAsJsonObject("profiles");
+                for (String k : profs.keySet()) PROFILES.put(k, profs.getAsJsonObject(k));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static void saveProfile(String name) {
+        if (name == null || name.isBlank()) name = "Профиль_" + (PROFILES.size() + 1);
+        JsonObject p = new JsonObject();
+        p.addProperty("targetFire", BotConfig.targetFire);
+        p.addProperty("targetStrength", BotConfig.targetStrength);
+        p.addProperty("targetSpeed", BotConfig.targetSpeed);
+        p.addProperty("targetTurtle", BotConfig.targetTurtle);
+        p.addProperty("modeFire", BotConfig.modeFire.name());
+        p.addProperty("modeStrength", BotConfig.modeStrength.name());
+        p.addProperty("modeSpeed", BotConfig.modeSpeed.name());
+        p.addProperty("modeTurtle", BotConfig.modeTurtle.name());
+        p.addProperty("splash", BotConfig.splash);
+        p.addProperty("serverStackMode", BotConfig.serverStackMode);
+        p.addProperty("serverStackSize", BotConfig.serverStackSize);
+        p.addProperty("autoLeaveEnabled", BotConfig.autoLeaveEnabled);
+        p.addProperty("antiTntEnabled", BotConfig.antiTntEnabled);
+        p.addProperty("distTopGear", BotConfig.distTopGear);
+        p.addProperty("distMidGear", BotConfig.distMidGear);
+        p.addProperty("distNaked", BotConfig.distNaked);
+        p.addProperty("leaveAction", BotConfig.leaveAction.name());
+        p.addProperty("leaveMethod", BotConfig.leaveMethod.name());
+        PROFILES.put(name.trim(), p);
+        writeDisk();
+    }
+    public static void loadProfile(String name) {
+        JsonObject p = PROFILES.get(name);
+        if (p == null) return;
+        BotConfig.targetFire = p.get("targetFire").getAsInt();
+        BotConfig.targetStrength = p.get("targetStrength").getAsInt();
+        BotConfig.targetSpeed = p.get("targetSpeed").getAsInt();
+        BotConfig.targetTurtle = p.get("targetTurtle").getAsInt();
+        BotConfig.modeFire = BotConfig.BrewMode.valueOf(p.get("modeFire").getAsString());
+        BotConfig.modeStrength = BotConfig.BrewMode.valueOf(p.get("modeStrength").getAsString());
+        BotConfig.modeSpeed = BotConfig.BrewMode.valueOf(p.get("modeSpeed").getAsString());
+        BotConfig.modeTurtle = BotConfig.BrewMode.valueOf(p.get("modeTurtle").getAsString());
+        BotConfig.splash = p.get("splash").getAsBoolean();
+        BotConfig.serverStackMode = p.get("serverStackMode").getAsBoolean();
+        BotConfig.serverStackSize = p.get("serverStackSize").getAsInt();
+        BotConfig.autoLeaveEnabled = p.get("autoLeaveEnabled").getAsBoolean();
+        BotConfig.antiTntEnabled = p.get("antiTntEnabled").getAsBoolean();
+        BotConfig.distTopGear = p.get("distTopGear").getAsInt();
+        BotConfig.distMidGear = p.get("distMidGear").getAsInt();
+        BotConfig.distNaked = p.get("distNaked").getAsInt();
+        BotConfig.leaveAction = BotConfig.LeaveAction.valueOf(p.get("leaveAction").getAsString());
+        BotConfig.leaveMethod = BotConfig.LeaveMethod.valueOf(p.get("leaveMethod").getAsString());
+    }
+
+    public static void deleteProfile(String name) {
+        PROFILES.remove(name);
+        writeDisk();
+    }
+
+    public static void writeDisk() {
+        try {
+            JsonObject root = new JsonObject();
+            root.addProperty("bindKey", BotConfig.bindKey);
+            root.addProperty("bindModifier", BotConfig.bindModifier);
+            root.addProperty("customLeaveCmd", BotConfig.customLeaveCmd); root.addProperty("defenderNick", BotConfig.defenderNick);
+            root.addProperty("friendsRaw", BotConfig.friendsRaw);
+            JsonObject profs = new JsonObject();
+            for (var e : PROFILES.entrySet()) profs.add(e.getKey(), e.getValue());
+            root.add("profiles", profs);
+            Files.writeString(FILE, GSON.toJson(root));
+        } catch (Exception ignored) {}
+    }
+}
+
+==> src/client/java/com/example/turtlefarmer/TurtleFarmerClient.java <==
+package com.example.turtlefarmer;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.inventory.*;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.animal.Turtle;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Blaze;
+import net.minecraft.world.inventory.BrewingStandMenu;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.*;
+import org.lwjgl.glfw.GLFW;
+import java.util.*;
+
+public class TurtleFarmerClient implements ClientModInitializer {
+    private enum State { DECIDE, CLEAN_STAND, DUMP_MUSOR, FARM_BLAZE, CRAFT_POWDER, COLLECT_SCUTES, MILK_COW, FEED_TURTLES, WAIT_GROWTH, CRAFT_HELMET, RESTOCK_CHEST, HARVEST_WART, PLANT_WART, HARVEST_CANE, CRAFT_SUGAR, CRAFT_MAGMA, FILL_WATER, BREW_POTIONS, STORE_STORAGE }
+    private State state = State.DECIDE;
+    private final Set<UUID> fedTurtles = new HashSet<>();
+    private final Set<BlockPos> fullStorages = new HashSet<>(), checkedChests = new HashSet<>(), cleanedStands = new HashSet<>();
+    private final Map<BlockPos, Integer> standReadyTick = new HashMap<>();
+    private final Set<BlockPos> badWaterBlocks = new HashSet<>(); private int waterStuckTicks = 0; private BlockPos currentStoragePos = null, activeStoragePos = null, currentChestPos = null, targetStandPos = null;
+    private int cooldown = 0, waitTimer = 0, tickCounter = 0, totalWaterFilled = 0, bindHoldTicks = 0;
+    private boolean bindHandled = false;
+    private AABB chunkBox = null;
+    private static final Random RNG = new Random();
+
+    @Override
+    public void onInitializeClient() {
+        ConfigManager.init();
+        ClientTickEvents.END_CLIENT_TICK.register(this::onTick);
+
+        HudRenderCallback.EVENT.register((g, delta) -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null) return;
+            // Индикатор удержания клавиши 3 секунды (60 тиков) для открытия меню
+            if (bindHoldTicks > 0 && !bindHandled) {
+                int barW = Math.min(120, bindHoldTicks * 2);
+                g.fill(mc.getWindow().getGuiScaledWidth() / 2 - 60, mc.getWindow().getGuiScaledHeight() / 2 + 16, mc.getWindow().getGuiScaledWidth() / 2 + 60, mc.getWindow().getGuiScaledHeight() / 2 + 22, 0xAA000000);
+                g.fill(mc.getWindow().getGuiScaledWidth() / 2 - 60, mc.getWindow().getGuiScaledHeight() / 2 + 16, mc.getWindow().getGuiScaledWidth() / 2 - 60 + barW, mc.getWindow().getGuiScaledHeight() / 2 + 22, 0xFF00FF66);
+            }
+            if (!BotConfig.showHud || (!BotConfig.enabled && BotConfig.completedCount == 0)) return;
+            g.fill(6, 6, 195, 50, 0x88000000);
+            g.drawString(mc.font, "§6§lby_roma_brew 5.0 §7(" + BotConfig.workMode.label + ")", 12, 11, 0xFFFFFF);
+            g.drawString(mc.font, "§fСтатус: §b" + BotConfig.statusText, 12, 24, 0xFFFFFF);
+            g.drawString(mc.font, "§fПрогресс: §a" + BotConfig.completedCount + " / " + BotConfig.getTotalTarget() + " §8| §eСтойки: " + BotConfig.standRoles.size(), 12, 37, 0xFFFFFF);
+        });
+
+        WorldRenderEvents.AFTER_TRANSLUCENT.register(ctx -> {
+            if (!BotConfig.enabled || !BotConfig.showChunkBorder || chunkBox == null || ctx.consumers() == null) return;
+            PoseStack pose = ctx.matrixStack();
+            Vec3 cam = ctx.camera().getPosition();
+            pose.pushPose();
+            pose.translate(-cam.x, -cam.y, -cam.z);
+            LevelRenderer.renderLineBox(pose, ctx.consumers().getBuffer(RenderType.lines()), chunkBox, 0.2F, 1.0F, 0.4F, 0.85F);
+            var path = Pathfinder3D.getCurrentPath();
+            if (path.size() > 1) {
+                var buf = ctx.consumers().getBuffer(RenderType.lines());
+                var mat = pose.last().pose();
+                for (int i = 0; i < path.size() - 1; i++) {
+                    Vec3 a = Vec3.atCenterOf(path.get(i)), b = Vec3.atCenterOf(path.get(i + 1));
+                    buf.addVertex(mat, (float)a.x, (float)a.y, (float)a.z).setColor(0.1F, 0.85F, 1.0F, 1.0F).setNormal(0, 1, 0);
+                    buf.addVertex(mat, (float)b.x, (float)b.y, (float)b.z).setColor(0.1F, 0.85F, 1.0F, 1.0F).setNormal(0, 1, 0);
+                }
+            }
+            pose.popPose();
+        });
+    }
+    private boolean isBindPressed(Minecraft mc) {
+        long win = mc.getWindow().getWindow();
+        if (!InputConstants.isKeyDown(win, BotConfig.bindKey)) return false;
+        if (BotConfig.bindModifier == GLFW.GLFW_MOD_CONTROL) return InputConstants.isKeyDown(win, GLFW.GLFW_KEY_LEFT_CONTROL) || InputConstants.isKeyDown(win, GLFW.GLFW_KEY_RIGHT_CONTROL);
+        if (BotConfig.bindModifier == GLFW.GLFW_MOD_ALT) return InputConstants.isKeyDown(win, GLFW.GLFW_KEY_LEFT_ALT) || InputConstants.isKeyDown(win, GLFW.GLFW_KEY_RIGHT_ALT);
+        if (BotConfig.bindModifier == GLFW.GLFW_MOD_SHIFT) return InputConstants.isKeyDown(win, GLFW.GLFW_KEY_LEFT_SHIFT) || InputConstants.isKeyDown(win, GLFW.GLFW_KEY_RIGHT_SHIFT);
+        return true;
+    }
+
+    private void toggleBot(Minecraft client) {
+        if (client.player == null) return;
+        BotConfig.enabled = !BotConfig.enabled;
+        fedTurtles.clear(); fullStorages.clear(); checkedChests.clear(); cleanedStands.clear(); standReadyTick.clear();
+        currentStoragePos = null; activeStoragePos = null; currentChestPos = null; targetStandPos = null;
+        totalWaterFilled = 0; state = State.DECIDE; BotUtils.stopMove(client); Pathfinder3D.clear(); SecurityManager.reset(); MinerController.reset();
+        if (BotConfig.enabled) {
+            ChunkPos cp = client.player.chunkPosition();
+            // Расширяем рабочую зону на ±20 блоков по высоте для 2-этажных баз
+            chunkBox = new AABB(cp.getMinBlockX(), client.player.getY() - 32, cp.getMinBlockZ(), cp.getMaxBlockX() + 1, client.player.getY() + 32, cp.getMaxBlockZ() + 1);
+            List<BlockPos> stands = BotUtils.findAllBrewingStands(client, client.player, chunkBox);
+            BotConfig.assignStands(stands);
+            client.player.displayClientMessage(Component.literal("§6[by_roma_brew 5.0] §aЗАПУЩЕН (" + BotConfig.workMode.label + ")"), true);
+        } else {
+            BotConfig.statusText = "Остановлен";
+            client.player.displayClientMessage(Component.literal("§6[by_roma_brew 5.0] §cОСТАНОВЛЕН"), true);
+        }
+    }
+
+    private void onTick(Minecraft client) {
+        if (client.player == null || client.level == null) return;
+        tickCounter++;
+
+        // Умный бинд: короткое нажатие = Старт/Стоп, удержание 3 сек (60 тиков) = Меню
+        if (client.screen == null) {
+            if (isBindPressed(client)) {
+                bindHoldTicks++;
+                if (bindHoldTicks >= 60 && !bindHandled) {
+                    bindHandled = true;
+                    client.setScreen(new BotMenuScreen(() -> toggleBot(client)));
+                }
+            } else {
+                if (bindHoldTicks > 0 && !bindHandled) toggleBot(client);
+                bindHoldTicks = 0;
+                bindHandled = false;
+            }
+        }
+
+        if (!BotConfig.enabled || chunkBox == null) return;
+        if (SecurityManager.tickSecurity(client, client.player, chunkBox)) return;
+
+        if (BotConfig.workMode != BotConfig.WorkMode.BREWER) {
+            MinerController.tickMiner(client, client.player, chunkBox);
+            return;
+        }
+
+        if (BotConfig.completedCount >= BotConfig.getTotalTarget() && BotUtils.countFinishedPotions(client.player) == 0 && BotUtils.countItem(client.player, Items.TURTLE_HELMET) == 0) {
+            BotConfig.enabled = false; BotConfig.statusText = "Заказ выполнен!"; BotUtils.stopMove(client);
+            client.player.displayClientMessage(Component.literal("§6[by_roma_brew 5.0] §aЗаказ выполнен (" + BotConfig.completedCount + " шт.)!"), false);
+            return;
+        }
+        if (cooldown > 0) { cooldown--; return; }
+
+        LocalPlayer p = client.player;
+        switch (state) {
+            case DECIDE -> decideNext(client, p);
+            case CLEAN_STAND -> doCleanStand(client, p);
+            case DUMP_MUSOR -> doDumpMusor(client, p);
+            case FARM_BLAZE -> doFarmBlaze(client, p);
+            case CRAFT_POWDER -> doCraftPowder(client, p);
+            case COLLECT_SCUTES -> doCollect(client, p);
+            case MILK_COW -> doMilk(client, p);
+            case FEED_TURTLES -> doFeed(client, p);
+            case WAIT_GROWTH -> doWait(client);
+            case CRAFT_HELMET -> doCraft(client, p);
+            case RESTOCK_CHEST -> doRestock(client, p);
+            case HARVEST_WART -> doHarvestWart(client, p);
+            case PLANT_WART -> doPlantWart(client, p);
+            case HARVEST_CANE -> doHarvestCane(client, p);
+            case CRAFT_SUGAR -> doCraftSugar(client, p);
+            case CRAFT_MAGMA -> doCraftMagma(client, p);
+            case FILL_WATER -> doFillWater(client, p);
+            case BREW_POTIONS -> doBrew(client, p);
+            case STORE_STORAGE -> doStoreStorage(client, p);
+        }
+    }
+    private int humanDelay(int base) { return base + RNG.nextInt(3); }
+
+    private void decideNext(Minecraft client, LocalPlayer p) {
+        if (BotUtils.countFinishedPotions(p) >= 3 || (BotConfig.completedCount + BotUtils.countFinishedPotions(p) >= BotConfig.getTotalTarget() && BotUtils.countFinishedPotions(p) > 0)) {
+            state = State.STORE_STORAGE; return;
+        }
+        if (BotConfig.standRoles.isEmpty()) BotConfig.assignStands(BotUtils.findAllBrewingStands(client, p, chunkBox));
+
+        if (BotConfig.autoCleanStands) {
+            for (BlockPos pos : BotConfig.standRoles.keySet()) {
+                if (!cleanedStands.contains(pos)) {
+                    targetStandPos = pos;
+                    state = State.CLEAN_STAND;
+                    return;
+                }
+            }
+        }
+
+        BlockPos bestStand = null;
+        int earliest = Integer.MAX_VALUE;
+        for (BlockPos pos : BotConfig.standRoles.keySet()) {
+            int ready = standReadyTick.getOrDefault(pos, 0);
+            if (ready < earliest) { earliest = ready; bestStand = pos; }
+        }
+        if (bestStand == null) { BotConfig.statusText = "Нет зельеварок!"; return; }
+        if (earliest > tickCounter) {
+            if (BotUtils.countFinishedPotions(p) > 0) { state = State.STORE_STORAGE; return; }
+            BotConfig.statusText = "Жду варку (" + ((earliest - tickCounter) / 20 + 1) + "с)";
+            return;
+        }
+
+        targetStandPos = bestStand;
+        BotConfig.currentStandType = BotConfig.standRoles.get(bestStand);
+        BotConfig.PotionType active = BotConfig.currentStandType;
+        BotConfig.BrewMode activeMode = BotConfig.getModeFor(active);
+
+        if (active == BotConfig.PotionType.TURTLE) {
+            if (activeMode == BotConfig.BrewMode.HELMET_ONLY) {
+                if (BotUtils.countItem(p, Items.TURTLE_HELMET) > 0) state = State.STORE_STORAGE;
+                else if (BotUtils.countItem(p, Items.TURTLE_SCUTE) >= 5) state = State.CRAFT_HELMET;
+                else state = State.COLLECT_SCUTES;
+                return;
+            }
+            if (BotUtils.countItem(p, Items.TURTLE_HELMET) == 0) {
+                state = BotUtils.countItem(p, Items.TURTLE_SCUTE) >= 5 ? State.CRAFT_HELMET : State.COLLECT_SCUTES;
+                return;
+            }
+        }
+        if (active == BotConfig.PotionType.SPEED && BotUtils.countItem(p, Items.SUGAR) < 1 && BotUtils.countItem(p, Items.SUGAR_CANE) > 0) { state = State.CRAFT_SUGAR; return; }
+        if (active == BotConfig.PotionType.FIRE_RESISTANCE && BotUtils.countItem(p, Items.MAGMA_CREAM) < 1 && BotUtils.countItem(p, Items.SLIME_BALL) > 0 && BotUtils.countItem(p, Items.BLAZE_POWDER) >= 2) { state = State.CRAFT_MAGMA; return; }
+        if (BotUtils.countItem(p, Items.BLAZE_POWDER) < 2 && BotUtils.countItem(p, Items.BLAZE_ROD) > 0) { state = State.CRAFT_POWDER; return; }
+
+        if (!hasAllBrewIngredients(p, active, activeMode)) { state = State.RESTOCK_CHEST; return; }
+        int remW = Math.max(0, BotConfig.getTotalTarget() - totalWaterFilled);
+        int reqW = Math.min(3, remW);
+        if (reqW > 0 && BotUtils.countWaterBottles(p) < reqW && BotUtils.countItem(p, Items.GLASS_BOTTLE) > 0) { state = State.FILL_WATER; return; }
+        if (BotUtils.countWaterBottles(p) == 0 && standReadyTick.getOrDefault(bestStand, 0) == 0) { if (reqW > 0) { state = State.RESTOCK_CHEST; return; } standReadyTick.put(bestStand, tickCounter + 999999); return; } state = State.BREW_POTIONS;
+    }
+
+    private void doCleanStand(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Чистка зельеварки";
+        if (targetStandPos == null) { state = State.DECIDE; return; }
+        if (client.screen instanceof BrewingStandScreen screen) {
+            BrewingStandMenu menu = screen.getMenu();
+            for (int s = 0; s < 4; s++) {
+                if (menu.getSlot(s).hasItem() && p.getInventory().getFreeSlot() != -1) {
+                    client.gameMode.handleInventoryMouseClick(menu.containerId, s, 0, ClickType.QUICK_MOVE, p);
+                    cooldown = humanDelay(3); return;
+                }
+            }
+            cleanedStands.add(targetStandPos);
+            p.closeContainer();
+            cooldown = humanDelay(4);
+            state = State.DUMP_MUSOR;
+            return;
+        }
+        openBlock(client, p, targetStandPos);
+    }
+
+    private void doDumpMusor(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Сброс в musor";
+        BlockPos musor = BotUtils.findNamedBarrel(client, p, chunkBox, "musor", null);
+        if (musor == null) { state = State.DECIDE; return; }
+        if (client.screen instanceof ContainerScreen screen) {
+            var menu = screen.getMenu();
+            for (int i = 27; i < menu.slots.size(); i++) {
+                ItemStack st = screen.getMenu().getSlot(i).getItem();
+                if (st.is(Items.GLASS_BOTTLE) || st.is(Items.POTION) || st.is(Items.SPLASH_POTION)) {
+                    if (!BotUtils.isWaterBottle(st) && !BotUtils.isAnyFinishedPotion(st)) {
+                        client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.QUICK_MOVE, p);
+                        cooldown = humanDelay(3); return;
+                    }
+                }
+            }
+            p.closeContainer(); cooldown = humanDelay(4); state = State.DECIDE; return;
+        }
+        openBlock(client, p, musor);
+    }
+
+    private void doFarmBlaze(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Фарм ифритов";
+        if (BotUtils.countItem(p, Items.BLAZE_ROD) >= 4) { BotUtils.stopMove(client); state = State.CRAFT_POWDER; return; }
+        List<ItemEntity> rods = client.level.getEntitiesOfClass(ItemEntity.class, chunkBox, i -> i.getItem().is(Items.BLAZE_ROD) && i.isAlive());
+        if (!rods.isEmpty()) {
+            ItemEntity nearest = rods.stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null);
+            if (nearest != null) { Pathfinder3D.moveTo(client, p, nearest.position(), chunkBox, 0.6); return; }
+        }
+        Blaze blaze = client.level.getEntitiesOfClass(Blaze.class, chunkBox, Entity::isAlive).stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null);
+        if (blaze != null) {
+            if (p.distanceTo(blaze) > 3.2) Pathfinder3D.moveTo(client, p, blaze.position(), chunkBox, 2.5);
+            else {
+                BotUtils.stopMove(client);
+                BotUtils.selectBestSword(p);
+                if (RotationUtils.aimAt(p, blaze.getEyePosition(), 12.0F) && p.getAttackStrengthScale(0.5F) >= 0.9F) {
+                    client.gameMode.attack(p, blaze);
+                    p.swing(InteractionHand.MAIN_HAND);
+                    cooldown = humanDelay(6);
+                }
+            }
+            return;
+        }
+        BlockPos spawner = BotUtils.findSpawner(client, p, chunkBox);
+        if (spawner != null && p.getEyePosition().distanceTo(Vec3.atCenterOf(spawner)) > 5.0) {
+            Pathfinder3D.moveTo(client, p, Vec3.atCenterOf(spawner), chunkBox, 4.0);
+        } else {
+            BotUtils.stopMove(client);
+            BotConfig.statusText = "Жду спавн ифритов...";
+        }
+    }
+
+    private void doCraftPowder(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Крафт огн. порошка";
+        if (BotUtils.countItem(p, Items.BLAZE_ROD) == 0 || BotUtils.countItem(p, Items.BLAZE_POWDER) >= 16) {
+            if (client.screen instanceof InventoryScreen) p.closeContainer();
+            cooldown = humanDelay(3); state = State.DECIDE; return;
+        }
+        if (!(client.screen instanceof InventoryScreen)) { client.setScreen(new InventoryScreen(p)); cooldown = humanDelay(3); return; }
+        var menu = p.inventoryMenu;
+        for (int i = 9; i < 45; i++) {
+            if (menu.getSlot(i).getItem().is(Items.BLAZE_ROD)) {
+                client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.PICKUP, p);
+                client.gameMode.handleInventoryMouseClick(menu.containerId, 1, 0, ClickType.PICKUP, p);
+                client.gameMode.handleInventoryMouseClick(menu.containerId, 0, 0, ClickType.QUICK_MOVE, p);
+                cooldown = humanDelay(3); return;
+            }
+        }
+    }
+    private boolean hasAllBrewIngredients(LocalPlayer p, BotConfig.PotionType type, BotConfig.BrewMode mode) {
+        int rem = Math.max(0, BotConfig.getTotalTarget() - totalWaterFilled);
+        int reqB = Math.min(3, rem);
+        if (BotUtils.countItem(p, Items.GLASS_BOTTLE) + BotUtils.countWaterBottles(p) < Math.max(1, reqB) && p.getInventory().getFreeSlot() != -1) return false;
+        if (BotUtils.countItem(p, Items.NETHER_WART) < 1) return false;
+        int neededBlaze = (type == BotConfig.PotionType.STRENGTH) ? 2 : 1;
+        if (BotUtils.countItem(p, Items.BLAZE_POWDER) < neededBlaze) return false;
+        if (type == BotConfig.PotionType.SPEED && BotUtils.countItem(p, Items.SUGAR) < 1) return false;
+        if (type == BotConfig.PotionType.FIRE_RESISTANCE && BotUtils.countItem(p, Items.MAGMA_CREAM) < 1) return false;
+        if (mode == BotConfig.BrewMode.STRONG && BotUtils.countItem(p, Items.GLOWSTONE_DUST) < 1) return false;
+        if (mode == BotConfig.BrewMode.EXTENDED && BotUtils.countItem(p, Items.REDSTONE) < 1) return false;
+        if (BotConfig.splash && BotUtils.countItem(p, Items.GUNPOWDER) < 1) return false;
+        return true;
+    }
+
+    private Item getNextNeededItem(LocalPlayer p, BotConfig.PotionType type, BotConfig.BrewMode mode) {
+        int rem = Math.max(0, BotConfig.getTotalTarget() - totalWaterFilled);
+        int reqB = Math.min(3, rem);
+        if (BotUtils.countItem(p, Items.GLASS_BOTTLE) + BotUtils.countWaterBottles(p) < Math.max(1, reqB)) return Items.GLASS_BOTTLE;
+        if (BotUtils.countItem(p, Items.NETHER_WART) < 1) return Items.NETHER_WART;
+        int neededBlaze = (type == BotConfig.PotionType.STRENGTH) ? 2 : 1;
+        if (BotUtils.countItem(p, Items.BLAZE_POWDER) < neededBlaze) return Items.BLAZE_POWDER;
+        if (type == BotConfig.PotionType.SPEED && BotUtils.countItem(p, Items.SUGAR) < 1) return Items.SUGAR;
+        if (type == BotConfig.PotionType.FIRE_RESISTANCE && BotUtils.countItem(p, Items.MAGMA_CREAM) < 1) return Items.MAGMA_CREAM;
+        if (mode == BotConfig.BrewMode.STRONG && BotUtils.countItem(p, Items.GLOWSTONE_DUST) < 1) return Items.GLOWSTONE_DUST;
+        if (mode == BotConfig.BrewMode.EXTENDED && BotUtils.countItem(p, Items.REDSTONE) < 1) return Items.REDSTONE;
+        if (BotConfig.splash && BotUtils.countItem(p, Items.GUNPOWDER) < 1) return Items.GUNPOWDER;
+        return null;
+    }
+
+    private void doCollect(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Сбор щитков";
+        if (BotUtils.countItem(p, Items.TURTLE_SCUTE) >= 5 && BotUtils.countItem(p, Items.TURTLE_HELMET) == 0) { BotUtils.stopMove(client); state = State.CRAFT_HELMET; return; }
+        List<ItemEntity> scutes = client.level.getEntitiesOfClass(ItemEntity.class, chunkBox, i -> i.getItem().is(Items.TURTLE_SCUTE) && i.isAlive());
+        if (!scutes.isEmpty()) {
+            ItemEntity nearest = scutes.stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null);
+            if (nearest != null) { Pathfinder3D.moveTo(client, p, nearest.position(), chunkBox, 0.6); return; }
+        }
+        BotUtils.stopMove(client); state = State.MILK_COW;
+    }
+
+    private void doMilk(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Дойка коровы";
+        if (BotUtils.selectHotbar(p, Items.MILK_BUCKET)) { BotUtils.stopMove(client); state = State.FEED_TURTLES; return; }
+        if (!BotUtils.selectHotbar(p, Items.BUCKET)) { BotConfig.statusText = "Нет ведра!"; return; }
+        Cow cow = client.level.getEntitiesOfClass(Cow.class, chunkBox, Entity::isAlive).stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null);
+        if (cow == null) { BotConfig.statusText = "Нет коровы!"; return; }
+        if (p.distanceTo(cow) > 3.0) Pathfinder3D.moveTo(client, p, cow.position(), chunkBox, 2.5);
+        else {
+            BotUtils.stopMove(client);
+            if (RotationUtils.aimAt(p, cow.getEyePosition(), 10.0F)) {
+                client.gameMode.interact(p, cow, InteractionHand.MAIN_HAND); p.swing(InteractionHand.MAIN_HAND); cooldown = humanDelay(6);
+            }
+        }
+    }
+
+    private void doFeed(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Кормление черепах";
+        List<Turtle> adults = client.level.getEntitiesOfClass(Turtle.class, chunkBox, t -> t.isAlive() && !t.isBaby() && !fedTurtles.contains(t.getUUID()));
+        if (adults.isEmpty()) { BotUtils.stopMove(client); fedTurtles.clear(); waitTimer = 200; state = State.WAIT_GROWTH; return; }
+        if (!BotUtils.selectHotbar(p, Items.MILK_BUCKET)) { BotUtils.stopMove(client); state = State.MILK_COW; return; }
+        Turtle target = adults.stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null);
+        if (target != null) {
+            if (p.distanceTo(target) > 3.0) Pathfinder3D.moveTo(client, p, target.position(), chunkBox, 2.5);
+            else {
+                BotUtils.stopMove(client);
+                if (RotationUtils.aimAt(p, target.getEyePosition(), 10.0F)) {
+                    client.gameMode.attack(p, target); p.swing(InteractionHand.MAIN_HAND); fedTurtles.add(target.getUUID()); cooldown = humanDelay(8);
+                }
+            }
+        }
+    }
+
+    private void doWait(Minecraft client) {
+        BotConfig.statusText = "Ожидание роста";
+        boolean hasScutes = !client.level.getEntitiesOfClass(ItemEntity.class, chunkBox, i -> i.getItem().is(Items.TURTLE_SCUTE) && i.isAlive()).isEmpty();
+        if (hasScutes || waitTimer <= 0) state = State.DECIDE; else waitTimer--;
+    }
+
+    private void doCraft(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Крафт шлема";
+        if (client.screen instanceof CraftingScreen screen) {
+            for (int gs : new int[]{1, 2, 3, 4, 6}) {
+                if (!screen.getMenu().getSlot(gs).hasItem()) {
+                    for (int i = 10; i < 46; i++) {
+                        if (screen.getMenu().getSlot(i).getItem().is(Items.TURTLE_SCUTE)) {
+                            client.gameMode.handleInventoryMouseClick(screen.getMenu().containerId, i, 0, ClickType.PICKUP, p);
+                            client.gameMode.handleInventoryMouseClick(screen.getMenu().containerId, gs, 1, ClickType.PICKUP, p);
+                            client.gameMode.handleInventoryMouseClick(screen.getMenu().containerId, i, 0, ClickType.PICKUP, p);
+                            cooldown = humanDelay(3); return;
+                        }
+                    }
+                }
+            }
+            if (screen.getMenu().getSlot(0).getItem().is(Items.TURTLE_HELMET)) {
+                client.gameMode.handleInventoryMouseClick(screen.getMenu().containerId, 0, 0, ClickType.QUICK_MOVE, p);
+                p.closeContainer(); cooldown = humanDelay(4); state = State.DECIDE;
+            }
+            return;
+        }
+        BlockPos table = BotUtils.findCraftingTable(client, p, chunkBox);
+        if (table == null) { BotConfig.statusText = "Нет верстака!"; return; }
+        openBlock(client, p, table);
+    }
+    private void doRestock(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Беру ресурсы";
+        if (client.screen instanceof ContainerScreen screen) {
+            int chestSlots = screen.getMenu().getRowCount() * 9;
+            Item needed = getNextNeededItem(p, BotConfig.currentStandType, BotConfig.getModeFor(BotConfig.currentStandType));
+            if (needed == null) { checkedChests.clear(); p.closeContainer(); cooldown = humanDelay(4); state = State.DECIDE; return; }
+            for (int i = 0; i < chestSlots; i++) {
+                ItemStack st = screen.getMenu().getSlot(i).getItem();
+                if (st.is(needed) || (needed == Items.GLASS_BOTTLE && BotUtils.isWaterBottle(st))) {
+                    client.gameMode.handleInventoryMouseClick(screen.getMenu().containerId, i, 0, ClickType.QUICK_MOVE, p);
+                    cooldown = humanDelay(3); return;
+                }
+            }
+            if (needed == Items.SUGAR) {
+                if (BotUtils.countItem(p, Items.SUGAR_CANE) > 0) { p.closeContainer(); cooldown = humanDelay(3); state = State.CRAFT_SUGAR; return; }
+                for (int i = 0; i < chestSlots; i++) if (screen.getMenu().getSlot(i).getItem().is(Items.SUGAR_CANE)) {
+                    client.gameMode.handleInventoryMouseClick(screen.getMenu().containerId, i, 0, ClickType.QUICK_MOVE, p); cooldown = humanDelay(3); return;
+                }
+            }
+            if (needed == Items.MAGMA_CREAM) {
+                if (BotUtils.countItem(p, Items.SLIME_BALL) > 0 && BotUtils.countItem(p, Items.BLAZE_POWDER) >= 2) { p.closeContainer(); cooldown = humanDelay(3); state = State.CRAFT_MAGMA; return; }
+                for (int i = 0; i < chestSlots; i++) {
+                    ItemStack st = screen.getMenu().getSlot(i).getItem();
+                    if ((st.is(Items.SLIME_BALL) && BotUtils.countItem(p, Items.SLIME_BALL) < 1) || (st.is(Items.BLAZE_POWDER) && BotUtils.countItem(p, Items.BLAZE_POWDER) < 2)) {
+                        client.gameMode.handleInventoryMouseClick(screen.getMenu().containerId, i, 0, ClickType.QUICK_MOVE, p); cooldown = humanDelay(3); return;
+                    }
+                }
+            }
+            if (needed == Items.BLAZE_POWDER) {
+                if (BotUtils.countItem(p, Items.BLAZE_ROD) > 0) { p.closeContainer(); cooldown = humanDelay(3); state = State.CRAFT_POWDER; return; }
+                for (int i = 0; i < chestSlots; i++) if (screen.getMenu().getSlot(i).getItem().is(Items.BLAZE_ROD)) {
+                    client.gameMode.handleInventoryMouseClick(screen.getMenu().containerId, i, 0, ClickType.QUICK_MOVE, p); cooldown = humanDelay(3); return;
+                }
+            }
+            if (currentChestPos != null) { checkedChests.add(currentChestPos); var cst = client.level.getBlockState(currentChestPos); if (cst.getBlock() instanceof net.minecraft.world.level.block.ChestBlock && cst.getValue(net.minecraft.world.level.block.ChestBlock.TYPE) != net.minecraft.world.level.block.state.properties.ChestType.SINGLE) checkedChests.add(currentChestPos.relative(net.minecraft.world.level.block.ChestBlock.getConnectedDirection(cst))); p.closeContainer(); cooldown = humanDelay(3); return; }
+            return;
+        }
+        currentChestPos = BotUtils.findChest(client, p, chunkBox, checkedChests);
+        if (currentChestPos == null) {
+            checkedChests.clear();
+            Item needed = getNextNeededItem(p, BotConfig.currentStandType, BotConfig.getModeFor(BotConfig.currentStandType));
+            if (needed == Items.NETHER_WART) { state = State.HARVEST_WART; return; }
+            if (needed == Items.SUGAR) { state = BotUtils.countItem(p, Items.SUGAR_CANE) > 0 ? State.CRAFT_SUGAR : State.HARVEST_CANE; return; }
+            if (needed == Items.BLAZE_POWDER && BotUtils.findSpawner(client, p, chunkBox) != null) { state = State.FARM_BLAZE; return; }
+            BotConfig.statusText = "Нет ресурсов в сундуках!"; return;
+        }
+        openBlock(client, p, currentChestPos);
+    }
+    private void doHarvestWart(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Сбор нароста";
+        List<ItemEntity> drops = client.level.getEntitiesOfClass(ItemEntity.class, chunkBox, i -> i.getItem().is(Items.NETHER_WART) && i.isAlive());
+        if (!drops.isEmpty()) { Pathfinder3D.moveTo(client, p, drops.get(0).position(), chunkBox, 0.6); return; }
+        BlockPos wart = BotUtils.findMatureWart(client, p, chunkBox);
+        if (wart == null) { BotUtils.stopMove(client); if (BotUtils.countItem(p, Items.NETHER_WART) >= 2) state = State.PLANT_WART; else { BotConfig.statusText = "Жду рост нароста..."; cooldown = 60; state = State.DECIDE; } return; }
+        Vec3 center = RotationUtils.getHumanBlockPoint(wart);
+        if (p.getEyePosition().distanceTo(center) > 3.4) Pathfinder3D.moveTo(client, p, center, chunkBox, 1.6);
+        else { BotUtils.stopMove(client); if (RotationUtils.aimAt(p, center, 10.0F)) { client.gameMode.startDestroyBlock(wart, Direction.UP); p.swing(InteractionHand.MAIN_HAND); cooldown = humanDelay(3); } }
+    }
+
+    private void doPlantWart(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Посадка нароста";
+        if (BotUtils.countItem(p, Items.NETHER_WART) <= 1) { BotUtils.stopMove(client); state = State.DECIDE; return; }
+        BlockPos sand = BotUtils.findEmptySoulSand(client, p, chunkBox);
+        if (sand == null) { BotUtils.stopMove(client); state = State.DECIDE; return; }
+        Vec3 top = Vec3.atCenterOf(sand).add(0, 0.5, 0);
+        if (p.getEyePosition().distanceTo(top) > 3.2) Pathfinder3D.moveTo(client, p, top, chunkBox, 2.5);
+        else { BotUtils.stopMove(client); if (BotUtils.selectHotbar(p, Items.NETHER_WART) && RotationUtils.aimAt(p, top, 10.0F)) { client.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(top, Direction.UP, sand, false)); p.swing(InteractionHand.MAIN_HAND); cooldown = humanDelay(3); } }
+    }
+
+    private void doHarvestCane(Minecraft client, LocalPlayer p) {
+        BotConfig.statusText = "Добыча тростника";
+        if (BotUtils.countItem(p, Items.SUGAR_CANE) >= 3) { BotUtils.stopMove(client); state = State.CRAFT_SUGAR; return; }
+        ItemEntity drop = client.level.getEntitiesOfClass(ItemEntity.class, chunkBox, i -> i.getItem().is(Items.SUGAR_CANE) && i.isAlive()).stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null);
+        if (drop != null) {
+            Vec3 dPos = drop.position();
+            if (p.position().distanceTo(dPos) > 2.5) Pathfinder3D.moveTo(client, p, dPos, chunkBox, 1.5);
+            else {
+                RotationUtils.aimAt(p, new Vec3(dPos.x, p.getEyeY(), dPos.z), 10.0F);
+                client.options.keyUp.setDown(true);
+                client.options.keyJump.setDown(p.horizontalCollision && p.onGround());
+            }
+
+==> src/client/java/com/example/turtlefarmer/BotConfig.java <==
+package com.example.turtlefarmer;
+
+import net.minecraft.core.BlockPos;
+import org.lwjgl.glfw.GLFW;
+import java.util.*;
+
+public class BotConfig {
+    public enum PotionType {
+        FIRE_RESISTANCE("Огнестойкость"), STRENGTH("Зелье силы"), SPEED("Зелье скорости"), TURTLE("Черепашья мощь");
+        public final String label;
+        PotionType(String label) { this.label = label; }
+    }
+
+    public enum BrewMode {
+        NORMAL("Обыч."), STRONG("Усил."), EXTENDED("Прод."), HELMET_ONLY("Шлем");
+        public final String label;
+        BrewMode(String label) { this.label = label; }
+        public BrewMode next(boolean allowHelmet, boolean allowStrong) {
+            BrewMode n = values()[(this.ordinal() + 1) % values().length];
+            if (n == HELMET_ONLY && !allowHelmet) n = values()[(n.ordinal() + 1) % values().length];
+            if (n == STRONG && !allowStrong) n = values()[(n.ordinal() + 1) % values().length];
+            return n;
+        }
+    }
+
+    public enum WorkMode { BREWER("Зельеварка"), MINE_AREA("Выкопать зону"), MINE_ORES("Добыча руд");
+        public final String label;
+        WorkMode(String label) { this.label = label; }
+    }
+
+    public enum LeaveAction { INSTANT("Лив сразу"), SHULKERS("Забрать шалкеры"), VALUABLES("Шалкеры + ценное");
+        public final String label;
+        LeaveAction(String label) { this.label = label; }
+    }
+
+    public enum LeaveMethod { SPAWN("/spawn"), CUSTOM("Своя команда"), DISCONNECT("Выход с сервера");
+        public final String label;
+        LeaveMethod(String label) { this.label = label; }
+    }
+    public static boolean enabled = false;
+    public static WorkMode workMode = WorkMode.BREWER;
+    public static int targetFire = 9, targetStrength = 9, targetSpeed = 9, targetTurtle = 0;
+    public static BrewMode modeFire = BrewMode.EXTENDED, modeStrength = BrewMode.STRONG, modeSpeed = BrewMode.STRONG, modeTurtle = BrewMode.EXTENDED;
+    public static boolean splash = false;
+    public static boolean serverStackMode = false;
+    public static int serverStackSize = 16;
+    public static boolean autoCleanStands = true;
+
+    public static int bindKey = GLFW.GLFW_KEY_R;
+    public static int bindModifier = 0;
+
+    public static boolean autoLeaveEnabled = true;
+    public static boolean antiTntEnabled = true;
+    public static int distTopGear = 65;
+    public static int distMidGear = 35;
+    public static int distNaked = 12;
+    public static LeaveAction leaveAction = LeaveAction.SHULKERS;
+    public static LeaveMethod leaveMethod = LeaveMethod.SPAWN;
+    public static String customLeaveCmd = "/home";
+    public static String defenderNick = "";
+    public static String friendsRaw = "";
+
+    public static BlockPos minePos1 = null, minePos2 = null;
+    public static boolean mineDiamond = true, mineDebris = true, mineGold = false, mineIron = false, mineRedstone = false, mineQuartz = false;
+
+    public static boolean showHud = true, showChunkBorder = true;
+    public static int completedCount = 0;
+    public static String statusText = "Ожидание запуска";
+    public static final Map<BlockPos, PotionType> standRoles = new LinkedHashMap<>();
+    public static PotionType currentStandType = PotionType.FIRE_RESISTANCE;
+
+    public static int getMaxStorageStack() { return serverStackMode ? Math.max(1, Math.min(64, serverStackSize)) : 1; }
+    public static int getTotalTarget() { return Math.max(1, targetFire + targetStrength + targetSpeed + targetTurtle); }
+    public static BrewMode getModeFor(PotionType t) {
+        return switch (t) { case FIRE_RESISTANCE -> modeFire; case STRENGTH -> modeStrength; case SPEED -> modeSpeed; case TURTLE -> modeTurtle; };
+    }
+    public static boolean isFriend(String name) {
+        if (friendsRaw == null || friendsRaw.isBlank()) return false;
+        for (String f : friendsRaw.split(",")) if (f.trim().equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    public static void assignStands(List<BlockPos> stands) {
+        standRoles.clear();
+        if (stands.isEmpty()) return;
+        int limit = Math.min(10, stands.size()), total = getTotalTarget();
+        List<PotionType> pool = new ArrayList<>();
+        int f = Math.round((float) targetFire / total * limit), st = Math.round((float) targetStrength / total * limit);
+        int sp = Math.round((float) targetSpeed / total * limit), tu = Math.round((float) targetTurtle / total * limit);
+        for (int i = 0; i < f && pool.size() < limit; i++) pool.add(PotionType.FIRE_RESISTANCE);
+        for (int i = 0; i < st && pool.size() < limit; i++) pool.add(PotionType.STRENGTH);
+        for (int i = 0; i < sp && pool.size() < limit; i++) pool.add(PotionType.SPEED);
+        for (int i = 0; i < tu && pool.size() < limit; i++) pool.add(PotionType.TURTLE);
+        PotionType fb = targetFire > 0 ? PotionType.FIRE_RESISTANCE : targetStrength > 0 ? PotionType.STRENGTH : targetSpeed > 0 ? PotionType.SPEED : PotionType.TURTLE;
+        while (pool.size() < limit) pool.add(fb);
+        for (int i = 0; i < limit; i++) standRoles.put(stands.get(i), pool.get(i));
+        currentStandType = pool.get(0);
+    }
+}
+
+==> src/client/java/com/example/turtlefarmer/SecurityManager.java <==
+package com.example.turtlefarmer;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import java.util.Comparator;
+import java.util.List;
+
+public class SecurityManager {
+    public static boolean panicActive = false;
+    public static boolean raidMode = false;
+    private static boolean alertSent = false;
+    private static int panicTicks = 0;
+
+    public static void reset() { panicActive = false; raidMode = false; alertSent = false; panicTicks = 0; }
+
+    public static void onExplosionSound(Minecraft mc) {
+        if (!BotConfig.enabled || !BotConfig.antiTntEnabled || mc.player == null) return;
+        triggerPanic(mc, mc.player, true, "РЕЙД!!! Взрывы ТНТ на базе!");
+    }
+
+    public static boolean tickSecurity(Minecraft mc, LocalPlayer p, AABB chunkBox) {
+        if (panicActive) {
+            handleEvacuation(mc, p, chunkBox);
+            return true;
+        }
+        if (BotConfig.antiTntEnabled) {
+            for (Entity e : mc.level.entitiesForRendering()) {
+                if ((e instanceof PrimedTnt || e instanceof EndCrystal || e instanceof net.minecraft.world.entity.vehicle.MinecartTNT) && e.distanceTo(p) <= 45.0F) {
+                    triggerPanic(mc, p, true, "РЕЙД!!! Обнаружен ТНТ/кристалл на базе!");
+                    return true;
+                }
+            }
+        }
+        if (BotConfig.autoLeaveEnabled) {
+            for (Player other : mc.level.players()) {
+                if (other == p || !other.isAlive()) continue;
+                String name = other.getName().getString();
+                if (BotConfig.isFriend(name)) continue;
+
+                int gearLevel = evaluateGear(other); // 2 = Топер, 1 = Средний, 0 = Голяк
+                int triggerDist = (gearLevel == 2) ? BotConfig.distTopGear : (gearLevel == 1) ? BotConfig.distMidGear : BotConfig.distNaked;
+                double dist = p.distanceTo(other);
+                if (triggerDist > 0 && dist <= triggerDist) {
+                    String msg = (gearLevel == 2)
+                        ? "Топер " + name + " рядом с базой! (" + (int) dist + "м)"
+                        : "Игрок " + name + " рядом с базой! (" + (int) dist + "м)";
+                    triggerPanic(mc, p, false, msg);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static int evaluateGear(Player target) {
+        int level = 0;
+        for (ItemStack armor : target.getArmorSlots()) {
+            Item it = armor.getItem();
+            if (it == Items.ELYTRA || it == Items.NETHERITE_HELMET || it == Items.NETHERITE_CHESTPLATE || it == Items.NETHERITE_LEGGINGS || it == Items.NETHERITE_BOOTS ||
+                it == Items.DIAMOND_HELMET || it == Items.DIAMOND_CHESTPLATE || it == Items.DIAMOND_LEGGINGS || it == Items.DIAMOND_BOOTS) {
+                return 2;
+            }
+            if (!armor.isEmpty()) level = Math.max(level, 1);
+        }
+        return level;
+    }
+    private static void triggerPanic(Minecraft mc, LocalPlayer p, boolean isRaid, String alertText) {
+        panicActive = true;
+        raidMode = isRaid;
+        panicTicks = 0;
+        if (mc.screen != null) p.closeContainer();
+        BotUtils.stopMove(mc);
+        BotConfig.statusText = isRaid ? "РЕЙД ТНТ! ЭВАКУАЦИЯ!" : "ТРЕВОГА! УХОЖУ!";
+        if (!alertSent && BotConfig.defenderNick != null && !BotConfig.defenderNick.isBlank()) {
+            alertSent = true;
+            p.connection.sendCommand("msg " + BotConfig.defenderNick.trim() + " " + alertText);
+        }
+    }
+
+    private static void handleEvacuation(Minecraft mc, LocalPlayer p, AABB chunkBox) {
+        panicTicks++;
+        if (panicTicks > 160) { executeLeave(mc, p); return; } // Страховка: макс 8 сек на сборы
+
+        if (!raidMode && BotConfig.leaveAction == BotConfig.LeaveAction.INSTANT) {
+            executeLeave(mc, p);
+            return;
+        }
+
+        // Подбираем выпавшие шалкер-боксы в радиусе 6 блоков
+        List<ItemEntity> shulkerDrops = mc.level.getEntitiesOfClass(ItemEntity.class, chunkBox,
+            i -> i.isAlive() && i.getItem().getItem() instanceof BlockItem bi && bi.getBlock() instanceof ShulkerBoxBlock);
+        if (!shulkerDrops.isEmpty()) {
+            ItemEntity nearest = shulkerDrops.stream().min(Comparator.comparingDouble(p::distanceToSqr)).orElse(null);
+            if (nearest != null) {
+                Pathfinder3D.moveTo(mc, p, nearest.position(), chunkBox, 0.6);
+                return;
+            }
+        }
+
+        // При ТНТ или режиме SHULKERS/VALUABLES сбиваем все шалкеры в рабочем чанке
+        if (raidMode || BotConfig.leaveAction == BotConfig.LeaveAction.SHULKERS || BotConfig.leaveAction == BotConfig.LeaveAction.VALUABLES) {
+            BlockPos shulkerPos = BotUtils.findBlock(mc, p, chunkBox, pos -> mc.level.getBlockState(pos).getBlock() instanceof ShulkerBoxBlock);
+            if (shulkerPos != null) {
+                Vec3 center = Vec3.atCenterOf(shulkerPos);
+                if (p.getEyePosition().distanceTo(center) > 3.2) {
+                    Pathfinder3D.moveTo(mc, p, center, chunkBox, 2.5);
+                } else {
+                    BotUtils.stopMove(mc);
+                    BotUtils.selectBestTool(p, mc.level.getBlockState(shulkerPos));
+                    RotationUtils.aimAt(p, center, 18.0F);
+                    mc.gameMode.continueDestroyBlock(shulkerPos, Direction.UP);
+                    p.swing(InteractionHand.MAIN_HAND);
+                }
+                return;
+            }
+        }
+
+        executeLeave(mc, p);
+    }
+
+    public static void executeLeave(Minecraft mc, LocalPlayer p) {
+        BotUtils.stopMove(mc);
+        BotConfig.enabled = false;
+        panicActive = false;
+        BotConfig.statusText = "Лив выполнен!";
+        if (BotConfig.leaveMethod == BotConfig.LeaveMethod.SPAWN) {
+            p.connection.sendCommand("spawn");
+        } else if (BotConfig.leaveMethod == BotConfig.LeaveMethod.CUSTOM) {
+            String cmd = BotConfig.customLeaveCmd.startsWith("/") ? BotConfig.customLeaveCmd.substring(1) : BotConfig.customLeaveCmd;
+            p.connection.sendCommand(cmd);
+        } else if (mc.getConnection() != null) {
+            mc.getConnection().getConnection().disconnect(Component.literal("§c[by_roma_brew] Автолив сработал!"));
+        }
+    }
+}
+
+==> src/client/java/com/example/turtlefarmer/BotMenuScreen.java <==
+package com.example.turtlefarmer;
+
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
+import java.util.ArrayList;
+import java.util.List;
+
+public class BotMenuScreen extends Screen {
+    private final Runnable onToggleBot;
+    private int tab = 0; // 0 = Варка, 1 = Защита/Лив, 2 = Шахтёр, 3 = Профили/Бинд
+    private boolean waitingForBind = false;
+    private EditBox stackBox, leaveCmdBox, defenderBox, friendsBox, profileNameBox;
+
+    public BotMenuScreen(Runnable onToggleBot) {
+        super(Component.literal("by_roma_brew 5.0"));
+        this.onToggleBot = onToggleBot;
+    }
+
+    @Override
+    protected void init() {
+        int cx = this.width / 2, sy = 36;
+        // Вкладки сверху
+        addRenderableWidget(Button.builder(Component.literal((tab == 0 ? "§e" : "") + "Варка/Стаки"), b -> { tab = 0; rebuildWidgets(); }).bounds(cx - 165, 12, 80, 18).build());
+        addRenderableWidget(Button.builder(Component.literal((tab == 1 ? "§e" : "") + "Защита/Лив"), b -> { tab = 1; rebuildWidgets(); }).bounds(cx - 82, 12, 80, 18).build());
+        addRenderableWidget(Button.builder(Component.literal((tab == 2 ? "§e" : "") + "Шахтёр"), b -> { tab = 2; rebuildWidgets(); }).bounds(cx + 1, 12, 78, 18).build());
+        addRenderableWidget(Button.builder(Component.literal((tab == 3 ? "§e" : "") + "Профили/Бинд"), b -> { tab = 3; rebuildWidgets(); }).bounds(cx + 82, 12, 85, 18).build());
+
+        if (tab == 0) initBrewTab(cx, sy);
+        else if (tab == 1) initSecurityTab(cx, sy);
+        else if (tab == 2) initMinerTab(cx, sy);
+        else initProfilesTab(cx, sy);
+
+        // Нижняя панель управления
+        addRenderableWidget(Button.builder(Component.literal("Режим: §b" + BotConfig.workMode.label), b -> {
+            BotConfig.WorkMode[] m = BotConfig.WorkMode.values();
+            BotConfig.workMode = m[(BotConfig.workMode.ordinal() + 1) % m.length];
+            rebuildWidgets();
+        }).bounds(cx - 155, this.height - 48, 150, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal(BotConfig.enabled ? "§cСТОП БОТА" : "§aСТАРТ БОТА"), b -> {
+            onToggleBot.run(); rebuildWidgets();
+        }).bounds(cx + 5, this.height - 48, 150, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Закрыть"), b -> onClose()).bounds(cx - 75, this.height - 26, 150, 18).build());
+    }
+    private void initBrewTab(int cx, int sy) {
+        addPotionRow(cx, sy, "Огнестойкость", () -> BotConfig.targetFire, v -> BotConfig.targetFire = v, () -> BotConfig.modeFire, m -> BotConfig.modeFire = m, false, false);
+        addPotionRow(cx, sy + 22, "Зелье силы", () -> BotConfig.targetStrength, v -> BotConfig.targetStrength = v, () -> BotConfig.modeStrength, m -> BotConfig.modeStrength = m, false, true);
+        addPotionRow(cx, sy + 44, "Зелье скорости", () -> BotConfig.targetSpeed, v -> BotConfig.targetSpeed = v, () -> BotConfig.modeSpeed, m -> BotConfig.modeSpeed = m, false, true);
+        addPotionRow(cx, sy + 66, "Черепашья мощь", () -> BotConfig.targetTurtle, v -> BotConfig.targetTurtle = v, () -> BotConfig.modeTurtle, m -> BotConfig.modeTurtle = m, true, true);
+
+        addRenderableWidget(Button.builder(Component.literal("Стаки: " + (BotConfig.serverStackMode ? "§eСервер" : "§aВаниль (1)")), b -> {
+            BotConfig.serverStackMode = !BotConfig.serverStackMode; rebuildWidgets();
+        }).bounds(cx - 155, sy + 90, 120, 18).build());
+
+        stackBox = new EditBox(this.font, cx - 30, sy + 90, 45, 18, Component.literal("Стак"));
+        stackBox.setValue(String.valueOf(BotConfig.serverStackSize));
+        stackBox.setResponder(s -> { try { BotConfig.serverStackSize = Math.max(1, Math.min(64, Integer.parseInt(s.trim()))); } catch (Exception ignored) {} });
+        addRenderableWidget(stackBox);
+
+        addRenderableWidget(Button.builder(Component.literal("Взрыв: " + (BotConfig.splash ? "§aДА" : "§7НЕТ")), b -> {
+            BotConfig.splash = !BotConfig.splash; rebuildWidgets();
+        }).bounds(cx + 22, sy + 90, 65, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Чистка musor: " + (BotConfig.autoCleanStands ? "§aВКЛ" : "§7ВЫКЛ")), b -> {
+            BotConfig.autoCleanStands = !BotConfig.autoCleanStands; rebuildWidgets();
+        }).bounds(cx + 90, sy + 90, 75, 18).build());
+    }
+
+    private void addPotionRow(int cx, int y, String name, java.util.function.IntSupplier getV, java.util.function.IntConsumer setV, java.util.function.Supplier<BotConfig.BrewMode> getM, java.util.function.Consumer<BotConfig.BrewMode> setM, boolean allowHelmet, boolean allowStrong) {
+        addRenderableWidget(Button.builder(Component.literal(name + ": " + getV.getAsInt()), b -> {}).bounds(cx - 155, y, 120, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("-1"), b -> { setV.accept(Math.max(0, getV.getAsInt() - 1)); rebuildWidgets(); }).bounds(cx - 32, y, 26, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("+1"), b -> { setV.accept(getV.getAsInt() + 1); rebuildWidgets(); }).bounds(cx - 4, y, 26, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("+9"), b -> { setV.accept(getV.getAsInt() + 9); rebuildWidgets(); }).bounds(cx + 24, y, 26, 18).build());
+        addRenderableWidget(Button.builder(Component.literal(getM.get().label), b -> { setM.accept(getM.get().next(allowHelmet, allowStrong)); rebuildWidgets(); }).bounds(cx + 54, y, 52, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("0"), b -> { setV.accept(0); rebuildWidgets(); }).bounds(cx + 110, y, 22, 18).build());
+    }
+
+    private void initSecurityTab(int cx, int sy) {
+        addRenderableWidget(Button.builder(Component.literal("Автолив: " + (BotConfig.autoLeaveEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> { BotConfig.autoLeaveEnabled = !BotConfig.autoLeaveEnabled; rebuildWidgets(); }).bounds(cx - 155, sy, 150, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("Анти-ТНТ (Рейд): " + (BotConfig.antiTntEnabled ? "§aВКЛ" : "§cВЫКЛ")), b -> { BotConfig.antiTntEnabled = !BotConfig.antiTntEnabled; rebuildWidgets(); }).bounds(cx + 5, sy, 150, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Топер (Незер/Алм): " + BotConfig.distTopGear + "м (-5/+5)"), b -> { BotConfig.distTopGear = (BotConfig.distTopGear >= 100) ? 10 : BotConfig.distTopGear + 5; rebuildWidgets(); }).bounds(cx - 155, sy + 22, 150, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("Средний гир: " + BotConfig.distMidGear + "м (+5)"), b -> { BotConfig.distMidGear = (BotConfig.distMidGear >= 80) ? 5 : BotConfig.distMidGear + 5; rebuildWidgets(); }).bounds(cx + 5, sy + 22, 150, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Голяк: " + BotConfig.distNaked + "м (+3)"), b -> { BotConfig.distNaked = (BotConfig.distNaked >= 45) ? 0 : BotConfig.distNaked + 3; rebuildWidgets(); }).bounds(cx - 155, sy + 44, 150, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("При тревоге: §e" + BotConfig.leaveAction.label), b -> {
+            BotConfig.LeaveAction[] a = BotConfig.LeaveAction.values();
+            BotConfig.leaveAction = a[(BotConfig.leaveAction.ordinal() + 1) % a.length]; rebuildWidgets();
+        }).bounds(cx + 5, sy + 44, 150, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Куда лив: §b" + BotConfig.leaveMethod.label), b -> {
+            BotConfig.LeaveMethod[] m = BotConfig.LeaveMethod.values();
+            BotConfig.leaveMethod = m[(BotConfig.leaveMethod.ordinal() + 1) % m.length]; rebuildWidgets();
+        }).bounds(cx - 155, sy + 66, 150, 18).build());
+
+        leaveCmdBox = new EditBox(this.font, cx + 5, sy + 66, 150, 18, Component.literal("Команда лива")); leaveCmdBox.setHint(Component.literal("Напр: /home или /hub")); leaveCmdBox.setValue(BotConfig.customLeaveCmd); leaveCmdBox.setResponder(s -> { BotConfig.customLeaveCmd = s; ConfigManager.writeDisk(); }); addRenderableWidget(leaveCmdBox); defenderBox = new EditBox(this.font, cx - 155, sy + 88, 150, 18, Component.literal("Ник защитника (/msg)"));
+        defenderBox.setHint(Component.literal("Ник защитника (/msg)"));
+        defenderBox.setValue(BotConfig.defenderNick);
+        defenderBox.setResponder(s -> { BotConfig.defenderNick = s; ConfigManager.writeDisk(); });
+        addRenderableWidget(defenderBox);
+
+        friendsBox = new EditBox(this.font, cx + 5, sy + 88, 150, 18, Component.literal("Друзья через запятую"));
+        friendsBox.setHint(Component.literal("Ники друзей через запятую (игнор лива)"));
+        friendsBox.setValue(BotConfig.friendsRaw);
+        friendsBox.setResponder(s -> { BotConfig.friendsRaw = s; ConfigManager.writeDisk(); });
+        addRenderableWidget(friendsBox);
+    }
+    private void initMinerTab(int cx, int sy) {
+        String p1 = BotConfig.minePos1 == null ? "не задана" : BotConfig.minePos1.toShortString();
+        String p2 = BotConfig.minePos2 == null ? "не задана" : BotConfig.minePos2.toShortString();
+        addRenderableWidget(Button.builder(Component.literal("Точка 1: " + p1), b -> {
+            if (minecraft != null && minecraft.player != null) { BotConfig.minePos1 = minecraft.player.blockPosition(); rebuildWidgets(); }
+        }).bounds(cx - 155, sy, 150, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Точка 2: " + p2), b -> {
+            if (minecraft != null && minecraft.player != null) { BotConfig.minePos2 = minecraft.player.blockPosition(); rebuildWidgets(); }
+        }).bounds(cx + 5, sy, 150, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Алмазы: " + (BotConfig.mineDiamond ? "§aДА" : "§7НЕТ")), b -> { BotConfig.mineDiamond = !BotConfig.mineDiamond; rebuildWidgets(); }).bounds(cx - 155, sy + 24, 100, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("Обломки: " + (BotConfig.mineDebris ? "§aДА" : "§7НЕТ")), b -> { BotConfig.mineDebris = !BotConfig.mineDebris; rebuildWidgets(); }).bounds(cx - 50, sy + 24, 100, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("Золото: " + (BotConfig.mineGold ? "§aДА" : "§7НЕТ")), b -> { BotConfig.mineGold = !BotConfig.mineGold; rebuildWidgets(); }).bounds(cx + 55, sy + 24, 100, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Железо: " + (BotConfig.mineIron ? "§aДА" : "§7НЕТ")), b -> { BotConfig.mineIron = !BotConfig.mineIron; rebuildWidgets(); }).bounds(cx - 155, sy + 46, 100, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("Редстоун: " + (BotConfig.mineRedstone ? "§aДА" : "§7НЕТ")), b -> { BotConfig.mineRedstone = !BotConfig.mineRedstone; rebuildWidgets(); }).bounds(cx - 50, sy + 46, 100, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("Кварц: " + (BotConfig.mineQuartz ? "§aДА" : "§7НЕТ")), b -> { BotConfig.mineQuartz = !BotConfig.mineQuartz; rebuildWidgets(); }).bounds(cx + 55, sy + 46, 100, 18).build());
+    }
+
+    private void initProfilesTab(int cx, int sy) {
+        String bindLabel = waitingForBind ? "§eНажмите клавишу или связку..." : "Бинд: §b" + getBindName();
+        addRenderableWidget(Button.builder(Component.literal(bindLabel), b -> { waitingForBind = true; rebuildWidgets(); }).bounds(cx - 155, sy, 310, 18).build());
+
+        profileNameBox = new EditBox(this.font, cx - 155, sy + 24, 200, 18, Component.literal("Название конфига"));
+        profileNameBox.setHint(Component.literal("Название нового конфига..."));
+        addRenderableWidget(profileNameBox);
+
+        addRenderableWidget(Button.builder(Component.literal("§aСохранить"), b -> {
+            ConfigManager.saveProfile(profileNameBox.getValue());
+            rebuildWidgets();
+        }).bounds(cx + 50, sy + 24, 105, 18).build());
+
+        List<String> names = new ArrayList<>(ConfigManager.PROFILES.keySet());
+        for (int i = 0; i < Math.min(3, names.size()); i++) {
+            String pName = names.get(i);
+            int rowY = sy + 48 + i * 20;
+            addRenderableWidget(Button.builder(Component.literal("Загрузить: §e" + pName), b -> {
+                ConfigManager.loadProfile(pName);
+                rebuildWidgets();
+            }).bounds(cx - 155, rowY, 250, 18).build());
+
+            addRenderableWidget(Button.builder(Component.literal("§cX"), b -> {
+                ConfigManager.deleteProfile(pName);
+                rebuildWidgets();
+            }).bounds(cx + 100, rowY, 55, 18).build());
+        }
+    }
+
+    private String getBindName() {
+        String mod = (BotConfig.bindModifier == GLFW.GLFW_MOD_CONTROL) ? "Ctrl + " : (BotConfig.bindModifier == GLFW.GLFW_MOD_ALT) ? "Alt + " : (BotConfig.bindModifier == GLFW.GLFW_MOD_SHIFT) ? "Shift + " : "";
+        String key = GLFW.glfwGetKeyName(BotConfig.bindKey, 0);
+        return mod + (key != null ? key.toUpperCase() : "KEY_" + BotConfig.bindKey);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (waitingForBind) {
+            if (keyCode == GLFW.GLFW_KEY_LEFT_CONTROL || keyCode == GLFW.GLFW_KEY_RIGHT_CONTROL ||
+                keyCode == GLFW.GLFW_KEY_LEFT_ALT || keyCode == GLFW.GLFW_KEY_RIGHT_ALT ||
+                keyCode == GLFW.GLFW_KEY_LEFT_SHIFT || keyCode == GLFW.GLFW_KEY_RIGHT_SHIFT) {
+                return true;
+            }
+            BotConfig.bindKey = keyCode;
+            BotConfig.bindModifier = modifiers & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SHIFT);
+            waitingForBind = false;
+            ConfigManager.writeDisk();
+            rebuildWidgets();
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        renderBackground(g, mouseX, mouseY, delta);
+        super.render(g, mouseX, mouseY, delta);
+    }
+}
+
+==> src/client/java/com/example/turtlefarmer/RotationUtils.java <==
+package com.example.turtlefarmer;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+import java.util.Random;
+
+public class RotationUtils {
+    private static final Random RNG = new Random();
+    private static BlockPos lastTargetBlock = null;
+    private static Vec3 aimOffset = Vec3.ZERO;
+
+    public static Vec3 getHumanBlockPoint(BlockPos pos) {
+        if (!pos.equals(lastTargetBlock)) {
+            lastTargetBlock = pos.immutable();
+            aimOffset = new Vec3((RNG.nextDouble() - 0.5) * 0.28, (RNG.nextDouble() - 0.5) * 0.28, (RNG.nextDouble() - 0.5) * 0.28);
+        }
+        return Vec3.atCenterOf(pos).add(aimOffset);
+    }
+
+    public static boolean aimAt(LocalPlayer p, Vec3 target, float speedLimit) {
+        double dx = target.x - p.getX(), dy = target.y - p.getEyeY(), dz = target.z - p.getZ();
+        double xz = Math.sqrt(dx * dx + dz * dz);
+        float targetYaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
+        float targetPitch = (float) (-(Mth.atan2(dy, xz) * (180.0 / Math.PI)));
+
+        float yawDiff = Mth.wrapDegrees(targetYaw - p.getYRot());
+        float pitchDiff = Mth.wrapDegrees(targetPitch - p.getXRot());
+
+        // Кривая Безье (S-образное замедление в конце) + микро-дрожание руки
+        float factor = Mth.clamp((Math.abs(yawDiff) + Math.abs(pitchDiff)) / 45.0F, 0.18F, 0.42F);
+        float stepYaw = Mth.clamp(yawDiff * factor, -speedLimit, speedLimit);
+        float stepPitch = Mth.clamp(pitchDiff * factor, -speedLimit, speedLimit);
+
+        if (Math.abs(yawDiff) > 0.5F) stepYaw += (RNG.nextFloat() - 0.5F) * 0.18F;
+        if (Math.abs(pitchDiff) > 0.5F) stepPitch += (RNG.nextFloat() - 0.5F) * 0.14F;
+
+        // Округление под реальный шаг чувствительности мыши (GCD) для CheatMine/Grim
+        double sens = Minecraft.getInstance().options.sensitivity().get() * 0.6 + 0.2;
+        double gcd = Math.min(0.6, sens * sens * sens * 1.2);
+        if (gcd > 0.0001) {
+            stepYaw = (float) (Math.round(stepYaw / gcd) * gcd);
+            stepPitch = (float) (Math.round(stepPitch / gcd) * gcd);
+        }
+
+        p.setYRot(p.getYRot() + stepYaw);
+        p.setXRot(Mth.clamp(p.getXRot() + stepPitch, -90.0F, 90.0F));
+        return Math.abs(yawDiff) < 4.5F && Math.abs(pitchDiff) < 4.5F;
+    }
+}
+
+==> src/client/java/com/example/turtlefarmer/Pathfinder3D.java <==
+package com.example.turtlefarmer;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import java.util.*;
+
+public class Pathfinder3D {
+    private static List<BlockPos> currentPath = new ArrayList<>();
+    private static BlockPos lastGoal = null;
+    private static int pathIndex = 0, recalcCooldown = 0, doorCooldown = 0, planPauseTicks = 0, turnPauseTicks = 0, stuckTicks = 0, stairTicks = 0; private static Vec3 lastCheckPos = Vec3.ZERO; private static final Set<BlockPos> badWaypoints = new HashSet<>();
+
+    public static List<BlockPos> getCurrentPath() { return currentPath; }
+    public static void clear() { stuckTicks = 0; stairTicks = 0; badWaypoints.clear(); currentPath.clear(); lastGoal = null; pathIndex = (currentPath.size() > 1) ? 1 : 0; planPauseTicks = 0; turnPauseTicks = 0; }
+
+    private static boolean hasHeadroom(Level lvl, BlockPos pos) {
+        BlockState st = lvl.getBlockState(pos);
+        Block b = st.getBlock();
+        if (b instanceof DoorBlock || b instanceof TrapDoorBlock || b instanceof FenceGateBlock) return true;
+        if (b instanceof TrapDoorBlock) return true;
+        if (b instanceof FenceGateBlock) return true;
+        return st.getCollisionShape(lvl, pos).isEmpty() || b instanceof LadderBlock;
+    }
+
+    private static boolean canStepOn(Level lvl, BlockPos pos) {
+        BlockState st = lvl.getBlockState(pos);
+        Block b = st.getBlock();
+        return st.getCollisionShape(lvl, pos).isEmpty() || b instanceof DoorBlock || b instanceof TrapDoorBlock || b instanceof FenceGateBlock || b instanceof LadderBlock || b instanceof StairBlock || b instanceof SlabBlock;
+    }
+
+    private static boolean isWalkable(Level lvl, BlockPos pos) {
+        BlockState feet = lvl.getBlockState(pos);
+        BlockState floor = lvl.getBlockState(pos.below());
+        if (feet.getBlock() instanceof LadderBlock || lvl.getBlockState(pos.above()).getBlock() instanceof LadderBlock) return true;
+        if (feet.getBlock() instanceof StairBlock || feet.getBlock() instanceof SlabBlock) {
+            return hasHeadroom(lvl, pos.above()) && hasHeadroom(lvl, pos.above(2));
+        }
+        boolean solidFloor = !floor.getCollisionShape(lvl, pos.below()).isEmpty() || floor.getBlock() instanceof LadderBlock || floor.is(Blocks.WATER);
+        return canStepOn(lvl, pos) && hasHeadroom(lvl, pos.above()) && solidFloor;
+    }
+
+    public static List<BlockPos> findPath(Level lvl, BlockPos start, BlockPos goal, AABB bounds) {
+        AABB searchBounds = bounds.inflate(8, 16, 8);
+        PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(n -> n.f));
+        Map<BlockPos, Double> gScore = new HashMap<>();
+        Map<BlockPos, BlockPos> cameFrom = new HashMap<>();
+        open.add(new Node(start, 0, heuristic(start, goal)));
+        gScore.put(start, 0.0);
+
+        int steps = 0;
+        while (!open.isEmpty() && steps++ < 16000) {
+            Node cur = open.poll();
+            int hDist = (cur.pos.getX() - goal.getX()) * (cur.pos.getX() - goal.getX()) + (cur.pos.getZ() - goal.getZ()) * (cur.pos.getZ() - goal.getZ());
+            int vDiff = goal.getY() - cur.pos.getY();
+            if (hDist <= 2 && vDiff >= -1 && vDiff <= 3) {
+                List<BlockPos> path = new ArrayList<>();
+                BlockPos c = cur.pos;
+                while (c != null) { path.add(c); c = cameFrom.get(c); }
+                Collections.reverse(path);
+                return path;
+            }
+            boolean onLad = lvl.getBlockState(cur.pos).getBlock() instanceof LadderBlock || lvl.getBlockState(cur.pos.above()).getBlock() instanceof LadderBlock;
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if ((dx != 0 && dz != 0) || (dx == 0 && dz == 0 && !onLad)) continue;
+                    for (int dy = -1; dy <= 1; dy++) {
+                        BlockPos next = cur.pos.offset(dx, dy, dz);
+                        if (badWaypoints.contains(next) || !searchBounds.contains(Vec3.atCenterOf(next)) || !isWalkable(lvl, next)) continue;
+                        if (dy == 1 && !hasHeadroom(lvl, cur.pos.above(2))) continue;
+                        double tentativeG = gScore.getOrDefault(cur.pos, 1e9) + (dy != 0 ? 1.5 : 1.0);
+                        if (tentativeG < gScore.getOrDefault(next, 1e9)) {
+                            cameFrom.put(next, cur.pos);
+                            gScore.put(next, tentativeG);
+                            open.add(new Node(next, tentativeG, tentativeG + heuristic(next, goal)));
+                        }
+                    }
+                }
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    private static double heuristic(BlockPos a, BlockPos b) {
+        return Math.abs(a.getX() - b.getX()) + Math.abs(a.getY() - b.getY()) * 2.2 + Math.abs(a.getZ() - b.getZ());
+    }
+
+    private record Node(BlockPos pos, double g, double f) {}
+
+    public static void moveTo(Minecraft mc, LocalPlayer p, Vec3 targetVec, AABB bounds, double stopDist) {
+        if (p.getEyePosition().distanceTo(targetVec) <= stopDist && Math.abs(p.getY() - targetVec.y) < 1.8) {
+            BotUtils.stopMove(mc);
+            currentPath.clear();
+            return;
+        }
+        BlockPos goalBlock = BlockPos.containing(targetVec);
+        if (recalcCooldown > 0) recalcCooldown--;
+        if (doorCooldown > 0) doorCooldown--;
+
+        if (lastGoal == null || lastGoal.distSqr(goalBlock) > 2 || currentPath.isEmpty()) {
+            BotUtils.stopMove(mc);
+            BlockPos startPos = BlockPos.containing(p.getX(), p.getY() + 0.3, p.getZ());
+            currentPath = findPath(mc.level, startPos, goalBlock, bounds);
+            lastGoal = goalBlock;
+            pathIndex = (currentPath.size() > 1) ? 1 : 0;
+            recalcCooldown = 40;
+            planPauseTicks = 4;
+            if (currentPath.isEmpty()) { BotConfig.statusText = "Путь не найден!"; lastGoal = null; recalcCooldown = 20; }
+            return;
+        }
+
+        if (planPauseTicks > 0) {
+            planPauseTicks--;
+            BotUtils.stopMove(mc);
+            return;
+        }
+
+        if (pathIndex < currentPath.size()) {
+            BlockPos wp = currentPath.get(pathIndex);
+            if (Math.hypot(p.getX() - (wp.getX() + 0.5), p.getZ() - (wp.getZ() + 0.5)) <= 0.65 && Math.abs(p.getY() - wp.getY()) <= 1.2) pathIndex++;
+            if (pathIndex >= currentPath.size()) {
+                BotUtils.stopMove(mc);
+                currentPath.clear();
+                return;
+            }
+
+            BlockPos activeWp = currentPath.get(pathIndex);
+            for (BlockPos check : new BlockPos[]{activeWp, activeWp.above(), p.blockPosition().relative(p.getDirection()), p.blockPosition().relative(p.getDirection()).above()}) {
+                BlockState st = mc.level.getBlockState(check);
+                Block bl = st.getBlock();
+                if ((bl instanceof DoorBlock && !st.getValue(DoorBlock.OPEN)) ||
+                    (bl instanceof TrapDoorBlock && !st.getValue(TrapDoorBlock.OPEN)) ||
+                    (bl instanceof FenceGateBlock && !st.getValue(FenceGateBlock.OPEN))) {
+                    if (mc.gameMode != null && doorCooldown == 0) {
+                        doorCooldown = 8;
+                        mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(Vec3.atCenterOf(check), Direction.UP, check, false));
+                        p.swing(InteractionHand.MAIN_HAND);
+                    }
+                    BotUtils.stopMove(mc);
+                    return;
+                }
+            }
+
+            Vec3 nextTarget = Vec3.atBottomCenterOf(activeWp).add(0, 0.2, 0);
+            Vec3 lookPos = new Vec3(nextTarget.x, p.getEyeY(), nextTarget.z);
+            double dx = nextTarget.x - p.getX(), dz = nextTarget.z - p.getZ();
+            float targetYaw = (float) (net.minecraft.util.Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
+            float yawDiff = Math.abs(net.minecraft.util.Mth.wrapDegrees(targetYaw - p.getYRot()));
+
+            if (yawDiff > 35.0F) {
+                mc.options.keyUp.setDown(false);
+                turnPauseTicks = 2;
+                RotationUtils.aimAt(p, lookPos, 11.5F);
+                return;
+            }
+            if (turnPauseTicks > 0) {
+                turnPauseTicks--;
+                mc.options.keyUp.setDown(false);
+                RotationUtils.aimAt(p, lookPos, 9.0F);
+                return;
+            }
+
+            RotationUtils.aimAt(p, lookPos, 9.0F);
+            mc.options.keyUp.setDown(true); if (p.position().distanceTo(lastCheckPos) < 0.15) { if (++stuckTicks > 35) { badWaypoints.add(activeWp); currentPath.clear(); stuckTicks = 0; stairTicks = 0; return; } } else { lastCheckPos = p.position(); stuckTicks = 0; }
+
+            BlockState atFeet = mc.level.getBlockState(p.blockPosition()); BlockState belowFeet = mc.level.getBlockState(p.blockPosition().below()); if (atFeet.getBlock() instanceof StairBlock || belowFeet.getBlock() instanceof StairBlock || atFeet.getBlock() instanceof LadderBlock) { if (++stairTicks > 35) { badWaypoints.add(activeWp); badWaypoints.add(p.blockPosition()); currentPath.clear(); stairTicks = 0; return; } } else { stairTicks = 0; }
+            BlockState atHead = mc.level.getBlockState(p.blockPosition().above());
+            boolean onLadder = atFeet.getBlock() instanceof LadderBlock || atHead.getBlock() instanceof LadderBlock;
+            if (onLadder) {
+                mc.options.keyJump.setDown(nextTarget.y >= p.getY());
+                mc.options.keyShift.setDown(nextTarget.y < p.getY() - 0.5);
+            } else {
+                mc.options.keyShift.setDown(false);
+                boolean onSoul = mc.level.getBlockState(p.blockPosition()).is(Blocks.SOUL_SAND) || mc.level.getBlockState(p.blockPosition().below()).is(Blocks.SOUL_SAND); mc.options.keyJump.setDown(p.horizontalCollision && (p.onGround() || onSoul) && nextTarget.y >= p.getY() - 0.1);
+            }
+        }
+    }
+}
+
+==> src/client/java/com/example/turtlefarmer/MinerController.java <==
+package com.example.turtlefarmer;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+public class MinerController {
+    private static BlockPos currentMineBlock = null; private static int oreTimeout = 0; private static final java.util.Set<BlockPos> ignoredOres = new java.util.HashSet<>();
+
+    public static void reset() { currentMineBlock = null; oreTimeout = 0; ignoredOres.clear(); }
+
+    public static void tickMiner(Minecraft mc, LocalPlayer p, AABB chunkBox) {
+        if (BotConfig.workMode == BotConfig.WorkMode.MINE_AREA) tickMineArea(mc, p);
+        else if (BotConfig.workMode == BotConfig.WorkMode.MINE_ORES) tickMineOres(mc, p);
+    }
+
+    private static BlockPos findNearestOreMultiChunk(Minecraft mc, LocalPlayer p, int maxRadius) {
+        BlockPos origin = p.blockPosition();
+        for (int r = 8; r <= maxRadius; r += 16) {
+            BlockPos best = null;
+            double bestDist = Double.MAX_VALUE;
+            int minY = Math.max(mc.level.getMinBuildHeight() + 1, origin.getY() - 24);
+            int maxY = Math.min(mc.level.getMaxBuildHeight() - 1, origin.getY() + 24);
+            for (int x = origin.getX() - r; x <= origin.getX() + r; x++) {
+                for (int z = origin.getZ() - r; z <= origin.getZ() + r; z++) {
+                    if (!mc.level.hasChunk(x >> 4, z >> 4)) continue;
+                    for (int y = minY; y <= maxY; y++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        if (BotUtils.isTargetOre(mc.level.getBlockState(pos)) && !isNearLava(mc, pos) && !ignoredOres.contains(pos)) {
+                            double d = p.distanceToSqr(Vec3.atCenterOf(pos));
+                            if (d < bestDist) { bestDist = d; best = pos; }
+                        }
+                    }
+                }
+            }
+            if (best != null) return best;
+        }
+        return null;
+    }
+    private static void tickMineArea(Minecraft mc, LocalPlayer p) {
+        if (BotConfig.minePos1 == null || BotConfig.minePos2 == null) {
+            BotConfig.statusText = "Задай Точку 1 и 2 в меню!";
+            return;
+        }
+        int minX = Math.min(BotConfig.minePos1.getX(), BotConfig.minePos2.getX());
+        int maxX = Math.max(BotConfig.minePos1.getX(), BotConfig.minePos2.getX());
+        int minY = Math.min(BotConfig.minePos1.getY(), BotConfig.minePos2.getY());
+        int maxY = Math.max(BotConfig.minePos1.getY(), BotConfig.minePos2.getY());
+        int minZ = Math.min(BotConfig.minePos1.getZ(), BotConfig.minePos2.getZ());
+        int maxZ = Math.max(BotConfig.minePos1.getZ(), BotConfig.minePos2.getZ());
+
+        if (currentMineBlock == null || mc.level.getBlockState(currentMineBlock).isAir() || mc.level.getBlockState(currentMineBlock).liquid()) {
+            currentMineBlock = null;
+            for (int y = maxY; y >= minY; y--) {
+                double bestDist = Double.MAX_VALUE;
+                for (int x = minX; x <= maxX; x++) {
+                    for (int z = minZ; z <= maxZ; z++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        BlockState st = mc.level.getBlockState(pos);
+                        if (!st.isAir() && !st.liquid() && st.getDestroySpeed(mc.level, pos) >= 0) {
+                            double d = p.distanceToSqr(Vec3.atCenterOf(pos));
+                            if (d < bestDist) { bestDist = d; currentMineBlock = pos; }
+                        }
+                    }
+                }
+                if (currentMineBlock != null) break;
+            }
+        }
+
+        if (currentMineBlock == null) {
+            BotUtils.stopMove(mc);
+            BotConfig.enabled = false;
+            BotConfig.statusText = "Зона выкопана!";
+            return;
+        }
+        BotConfig.statusText = "Копаю зону: " + currentMineBlock.toShortString();
+        AABB workBox = new AABB(minX - 6, minY - 6, minZ - 6, maxX + 6, maxY + 6, maxZ + 6);
+        mineSingleBlock(mc, p, currentMineBlock, workBox);
+    }
+
+    private static void tickMineOres(Minecraft mc, LocalPlayer p) {
+        if (currentMineBlock == null || !BotUtils.isTargetOre(mc.level.getBlockState(currentMineBlock)) || isNearLava(mc, currentMineBlock)) {
+            currentMineBlock = findNearestOreMultiChunk(mc, p, 76);
+        }
+        if (currentMineBlock == null) {
+            BotUtils.stopMove(mc);
+            BotConfig.statusText = "Руды не найдены (76м)";
+            return;
+        }
+        int dist = (int) Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(currentMineBlock)));
+        BotConfig.statusText = "Иду к руде (" + dist + "м)";
+
+        Vec3 targetCenter = Vec3.atCenterOf(currentMineBlock);
+        if (p.getEyePosition().distanceTo(targetCenter) <= 3.6) {
+            mineSingleBlock(mc, p, currentMineBlock, p.getBoundingBox().inflate(8));
+            return;
+        }
+
+        // Прорубаем туннель сквозь препятствия по направлению к руде
+        RotationUtils.aimAt(p, targetCenter, 9.0F);
+        Direction dir = p.getDirection();
+        BlockPos frontFeet = p.blockPosition().relative(dir);
+        BlockPos frontHead = frontFeet.above();
+        BlockPos stepBlock = (currentMineBlock.getY() > p.getBlockY()) ? frontHead.above() : (currentMineBlock.getY() < p.getBlockY()) ? frontFeet.below() : null;
+
+        for (BlockPos obstacle : new BlockPos[]{frontHead, frontFeet, stepBlock}) {
+            if (obstacle == null) continue;
+            BlockState st = mc.level.getBlockState(obstacle);
+            if (!st.isAir() && !st.liquid() && st.getDestroySpeed(mc.level, obstacle) >= 0 && !isNearLava(mc, obstacle)) {
+                mineSingleBlock(mc, p, obstacle, p.getBoundingBox().inflate(8));
+                return;
+            }
+        }
+
+        mc.options.keyUp.setDown(true);
+        mc.options.keyJump.setDown(p.horizontalCollision && p.onGround());
+    }
+
+    private static boolean isNearLava(Minecraft mc, BlockPos pos) {
+        for (Direction dir : Direction.values()) {
+            if (mc.level.getBlockState(pos.relative(dir)).is(Blocks.LAVA)) return true;
+        }
+        return false;
+    }
+
+    private static void mineSingleBlock(Minecraft mc, LocalPlayer p, BlockPos pos, AABB bounds) {
+        Vec3 center = RotationUtils.getHumanBlockPoint(pos);
+        if (p.getEyePosition().distanceTo(center) > 3.6) {
+            Pathfinder3D.moveTo(mc, p, center, bounds, 2.8);
+        } else {
+            BotUtils.stopMove(mc);
+            BlockState st = mc.level.getBlockState(pos);
+            BotUtils.selectBestTool(p, st);
+            if (RotationUtils.aimAt(p, center, 11.0F) && mc.gameMode != null) {
+                mc.gameMode.continueDestroyBlock(pos, Direction.getNearest(p.getX() - center.x, p.getEyeY() - center.y, p.getZ() - center.z));
+                p.swing(InteractionHand.MAIN_HAND);
+            }
+        }
+    }
+}
+
+==> src/main/java/com/example/mixin/ExampleMixin.java <==
+package com.example.mixin;
+
+import net.minecraft.server.MinecraftServer;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(MinecraftServer.class)
+public class ExampleMixin {
+	@Inject(at = @At("HEAD"), method = "loadLevel")
+	private void init(CallbackInfo info) {
+		// This code is injected into the start of MinecraftServer.loadLevel()V
+	}
+}

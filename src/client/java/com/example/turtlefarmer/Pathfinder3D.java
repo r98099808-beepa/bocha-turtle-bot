@@ -106,7 +106,7 @@ public class Pathfinder3D {
         }
 
         RotationUtils.aimAt(p, new Vec3(nextTarget.x, p.getEyeY(), nextTarget.z), 7.5F);
-        mc.options.keyUp.setDown(true);
+        RotationUtils.applyMoveFix(mc, p, nextTarget);
 
         // Подъём по лестницам и прыжок на ступеньки/блоки
         BlockState atFeet = mc.level.getBlockState(p.blockPosition());

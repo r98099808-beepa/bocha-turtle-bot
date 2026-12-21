@@ -85,6 +85,8 @@ public class ConfigManager {
             root.addProperty("bindModifier", BotConfig.bindModifier);
             root.addProperty("defenderNick", BotConfig.defenderNick);
             root.addProperty("friendsRaw", BotConfig.friendsRaw);
+            root.addProperty("autoDefense", BotConfig.autoDefense);
+            root.addProperty("defendPlayers", BotConfig.defendPlayers);
             JsonObject profs = new JsonObject();
             for (var e : PROFILES.entrySet()) profs.add(e.getKey(), e.getValue());
             root.add("profiles", profs);

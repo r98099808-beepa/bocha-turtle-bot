@@ -24,15 +24,17 @@ public class BotMenuScreen extends Screen {
     protected void init() {
         int cx = this.width / 2, sy = 36;
         // Вкладки сверху
-        addRenderableWidget(Button.builder(Component.literal((tab == 0 ? "§e" : "") + "Варка/Стаки"), b -> { tab = 0; rebuildWidgets(); }).bounds(cx - 165, 12, 80, 18).build());
-        addRenderableWidget(Button.builder(Component.literal((tab == 1 ? "§e" : "") + "Защита/Лив"), b -> { tab = 1; rebuildWidgets(); }).bounds(cx - 82, 12, 80, 18).build());
-        addRenderableWidget(Button.builder(Component.literal((tab == 2 ? "§e" : "") + "Шахтёр"), b -> { tab = 2; rebuildWidgets(); }).bounds(cx + 1, 12, 78, 18).build());
-        addRenderableWidget(Button.builder(Component.literal((tab == 3 ? "§e" : "") + "Профили/Бинд"), b -> { tab = 3; rebuildWidgets(); }).bounds(cx + 82, 12, 85, 18).build());
+        addRenderableWidget(Button.builder(Component.literal((tab == 0 ? "§e" : "") + "Варка"), b -> { tab = 0; rebuildWidgets(); }).bounds(cx - 175, 12, 66, 18).build());
+        addRenderableWidget(Button.builder(Component.literal((tab == 1 ? "§e" : "") + "Защита"), b -> { tab = 1; rebuildWidgets(); }).bounds(cx - 106, 12, 66, 18).build());
+        addRenderableWidget(Button.builder(Component.literal((tab == 2 ? "§e" : "") + "Шахтёр"), b -> { tab = 2; rebuildWidgets(); }).bounds(cx - 37, 12, 66, 18).build());
+        addRenderableWidget(Button.builder(Component.literal((tab == 3 ? "§e" : "") + "Профили"), b -> { tab = 3; rebuildWidgets(); }).bounds(cx + 32, 12, 70, 18).build());
+        addRenderableWidget(Button.builder(Component.literal((tab == 4 ? "§b" : "") + "Античит"), b -> { tab = 4; rebuildWidgets(); }).bounds(cx + 105, 12, 70, 18).build());
 
         if (tab == 0) initBrewTab(cx, sy);
         else if (tab == 1) initSecurityTab(cx, sy);
         else if (tab == 2) initMinerTab(cx, sy);
-        else initProfilesTab(cx, sy);
+        else if (tab == 3) initProfilesTab(cx, sy);
+        else initAnticheatTab(cx, sy);
 
         // Нижняя панель управления
         addRenderableWidget(Button.builder(Component.literal("Режим: §b" + BotConfig.workMode.label), b -> {
@@ -47,6 +49,20 @@ public class BotMenuScreen extends Screen {
 
         addRenderableWidget(Button.builder(Component.literal("Закрыть"), b -> onClose()).bounds(cx - 75, this.height - 26, 150, 18).build());
     }
+    
+    private void initAnticheatTab(int cx, int sy) {
+        addRenderableWidget(Button.builder(Component.literal("Пресет: §b" + BotConfig.anticheatPreset), b -> { BotConfig.cycleAnticheatPreset(); ConfigManager.writeDisk(); rebuildWidgets(); }).bounds(cx - 155, sy, 150, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("MoveFix (Grim): " + (BotConfig.moveFix ? "§aВКЛ" : "§cВЫКЛ")), b -> { BotConfig.moveFix = !BotConfig.moveFix; ConfigManager.writeDisk(); rebuildWidgets(); }).bounds(cx + 5, sy, 150, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("Живая камера: " + (BotConfig.cameraJitter ? "§aВКЛ" : "§cВЫКЛ")), b -> { BotConfig.cameraJitter = !BotConfig.cameraJitter; ConfigManager.writeDisk(); rebuildWidgets(); }).bounds(cx - 155, sy + 22, 150, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("SprintFix: " + (BotConfig.sprintFix ? "§aВКЛ" : "§cВЫКЛ")), b -> { BotConfig.sprintFix = !BotConfig.sprintFix; ConfigManager.writeDisk(); rebuildWidgets(); }).bounds(cx + 5, sy + 22, 150, 18).build());
+        addRenderableWidget(Button.builder(Component.literal(String.format("Камера: §e%.1f", BotConfig.rotationSpeed)), b -> {}).bounds(cx - 155, sy + 44, 100, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("-1"), b -> { BotConfig.rotationSpeed = Math.max(3.0F, BotConfig.rotationSpeed - 1.0F); ConfigManager.writeDisk(); rebuildWidgets(); }).bounds(cx - 52, sy + 44, 24, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("+1"), b -> { BotConfig.rotationSpeed = Math.min(18.0F, BotConfig.rotationSpeed + 1.0F); ConfigManager.writeDisk(); rebuildWidgets(); }).bounds(cx - 26, sy + 44, 24, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("Клики: §e" + BotConfig.clickDelayTicks + " тик"), b -> {}).bounds(cx + 5, sy + 44, 100, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("-1"), b -> { BotConfig.clickDelayTicks = Math.max(1, BotConfig.clickDelayTicks - 1); ConfigManager.writeDisk(); rebuildWidgets(); }).bounds(cx + 108, sy + 44, 23, 18).build());
+        addRenderableWidget(Button.builder(Component.literal("+1"), b -> { BotConfig.clickDelayTicks = Math.min(12, BotConfig.clickDelayTicks + 1); ConfigManager.writeDisk(); rebuildWidgets(); }).bounds(cx + 133, sy + 44, 22, 18).build());
+    }
+
     private void initBrewTab(int cx, int sy) {
         addPotionRow(cx, sy, "Огнестойкость", () -> BotConfig.targetFire, v -> BotConfig.targetFire = v, () -> BotConfig.modeFire, m -> BotConfig.modeFire = m, false, false);
         addPotionRow(cx, sy + 22, "Зелье силы", () -> BotConfig.targetStrength, v -> BotConfig.targetStrength = v, () -> BotConfig.modeStrength, m -> BotConfig.modeStrength = m, false, true);
@@ -109,6 +125,14 @@ public class BotMenuScreen extends Screen {
         friendsBox.setValue(BotConfig.friendsRaw);
         friendsBox.setResponder(s -> { BotConfig.friendsRaw = s; ConfigManager.writeDisk(); });
         addRenderableWidget(friendsBox);
+
+        addRenderableWidget(Button.builder(Component.literal("Авто-защита: " + (BotConfig.autoDefense ? "§aВКЛ" : "§cВЫКЛ")), b -> {
+            BotConfig.autoDefense = !BotConfig.autoDefense; ConfigManager.writeDisk(); rebuildWidgets();
+        }).bounds(cx - 155, sy + 110, 150, 18).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Цели: " + (BotConfig.defendPlayers ? "§eМобы + Игроки" : "§bТолько мобы")), b -> {
+            BotConfig.defendPlayers = !BotConfig.defendPlayers; ConfigManager.writeDisk(); rebuildWidgets();
+        }).bounds(cx + 5, sy + 110, 150, 18).build());
     }
     private void initMinerTab(int cx, int sy) {
         String p1 = BotConfig.minePos1 == null ? "не задана" : BotConfig.minePos1.toShortString();

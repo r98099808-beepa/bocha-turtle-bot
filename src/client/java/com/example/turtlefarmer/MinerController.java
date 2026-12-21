@@ -88,7 +88,7 @@ public class MinerController {
 
     private static void mineSingleBlock(Minecraft mc, LocalPlayer p, BlockPos pos, AABB bounds) {
         Vec3 center = RotationUtils.getHumanBlockPoint(pos);
-        if (p.getEyePosition().distanceTo(center) > 3.6) {
+        if (p.getEyePosition().distanceTo(center) > 3.6 || !RotationUtils.canSeeBlock(mc, p, pos)) {
             Pathfinder3D.moveTo(mc, p, center, bounds, 2.8);
         } else {
             BotUtils.stopMove(mc);
