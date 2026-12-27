@@ -126,7 +126,7 @@ public class TurtleFarmerClient implements ClientModInitializer {
             return;
         }
 
-        if (BotConfig.completedCount >= BotConfig.getTotalTarget() && BotUtils.countFinishedPotions(client.player) == 0 && BotUtils.countItem(client.player, Items.TURTLE_HELMET) == 0) {
+        if (BotConfig.completedCount >= BotConfig.getTotalTarget() && BotUtils.countFinishedPotions(client.player) == 0 && (BotConfig.modeTurtle != BotConfig.BrewMode.HELMET_ONLY || BotUtils.countItem(client.player, Items.TURTLE_HELMET) == 0)) {
             BotConfig.enabled = false; BotConfig.statusText = "Заказ выполнен!"; BotUtils.stopMove(client);
             client.player.displayClientMessage(Component.literal("§6[by_roma_brew 5.0] §aЗаказ выполнен (" + BotConfig.completedCount + " шт.)!"), false);
             return;
@@ -356,7 +356,7 @@ public class TurtleFarmerClient implements ClientModInitializer {
         else {
             BotUtils.stopMove(client);
             if (RotationUtils.aimAt(p, cow.getEyePosition(), 10.0F)) {
-                client.gameMode.interact(p, cow, InteractionHand.MAIN_HAND); p.swing(InteractionHand.MAIN_HAND); cooldown = humanDelay(6);
+                if (client.crosshairPickEntity instanceof Cow) { net.minecraft.client.KeyMapping.click(client.options.keyUse.getDefaultKey()); cooldown = humanDelay(6); } else { RotationUtils.aimAt(p, cow.getBoundingBox().getCenter(), 2.0F); }
             }
         }
     }
@@ -613,193 +613,7 @@ public class TurtleFarmerClient implements ClientModInitializer {
             }
             for (int i = 27; i < menu.slots.size(); i++) {
                 ItemStack st = menu.getSlot(i).getItem();
-                if (st.is(Items.TURTLE_HELMET) || BotUtils.isAnyFinishedPotion(st)) {
-                    for (int s = 0; s < 27; s++) {
-                        ItemStack targetSt = menu.getSlot(s).getItem();
-                        if (targetSt.isEmpty() || (ItemStack.isSameItemSameComponents(st, targetSt) && targetSt.getCount() < maxStack)) {
-                            int canMove = Math.min(st.getCount(), maxStack - targetSt.getCount());
-                            client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.PICKUP, p);
-                            for (int k = 0; k < canMove; k++) client.gameMode.handleInventoryMouseClick(menu.containerId, s, 1, ClickType.PICKUP, p);
-                            client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.PICKUP, p);
-                            BotConfig.completedCount += canMove; cooldown = humanDelay(3); return;
-                        }
-                    }
-                }
-            }
-            p.closeContainer(); cooldown = humanDelay(4); state = State.DECIDE; return;
-        }
-        if (activeStoragePos != null && !fullStorages.contains(activeStoragePos)) currentStoragePos = activeStoragePos;
-        else { currentStoragePos = BotUtils.findAvailableStorage(client, p, chunkBox, fullStorages); activeStoragePos = currentStoragePos; }
-        if (currentStoragePos == null) { BotConfig.statusText = "Все bocha/шалкеры заполнены!"; return; }
-        openBlock(client, p, currentStoragePos);
-    }
-
-    private void openBlock(Minecraft client, LocalPlayer p, BlockPos pos) {
-        Vec3 center = RotationUtils.getHumanBlockPoint(pos);
-        if (p.getEyePosition().distanceTo(center) > 3.2) Pathfinder3D.moveTo(client, p, center, chunkBox, 2.5);
-        else {
-            BotUtils.stopMove(client);
-            if (RotationUtils.aimAt(p, center, 10.0F)) {
-                client.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(center, Direction.getNearest(p.getX() - center.x, p.getEyeY() - center.y, p.getZ() - center.z), pos, false));
-                p.swing(InteractionHand.MAIN_HAND); cooldown = humanDelay(7);
-            }
-        }
-    }
-}
-    private void doHarvestWart(Minecraft client, LocalPlayer p) {
-        BotConfig.statusText = "Сбор нароста";
-        List<ItemEntity> drops = client.level.getEntitiesOfClass(ItemEntity.class, chunkBox, i -> i.getItem().is(Items.NETHER_WART) && i.isAlive());
-        if (!drops.isEmpty()) { Pathfinder3D.moveTo(client, p, drops.get(0).position(), chunkBox, 0.6); return; }
-        BlockPos wart = BotUtils.findMatureWart(client, p, chunkBox);
-        if (wart == null) { BotUtils.stopMove(client); state = BotUtils.countItem(p, Items.NETHER_WART) >= 2 ? State.PLANT_WART : State.DECIDE; return; }
-        Vec3 center = RotationUtils.getHumanBlockPoint(wart);
-        if (p.getEyePosition().distanceTo(center) > 3.2) Pathfinder3D.moveTo(client, p, center, chunkBox, 2.5);
-        else { BotUtils.stopMove(client); if (RotationUtils.aimAt(p, center, 10.0F)) { client.gameMode.startDestroyBlock(wart, Direction.UP); p.swing(InteractionHand.MAIN_HAND); cooldown = humanDelay(3); } }
-    }
-
-    private void doPlantWart(Minecraft client, LocalPlayer p) {
-        BotConfig.statusText = "Посадка нароста";
-        if (BotUtils.countItem(p, Items.NETHER_WART) <= 1) { BotUtils.stopMove(client); state = State.DECIDE; return; }
-        BlockPos sand = BotUtils.findEmptySoulSand(client, p, chunkBox);
-        if (sand == null) { BotUtils.stopMove(client); state = State.DECIDE; return; }
-        Vec3 top = Vec3.atCenterOf(sand).add(0, 0.5, 0);
-        if (p.getEyePosition().distanceTo(top) > 3.2) Pathfinder3D.moveTo(client, p, top, chunkBox, 2.5);
-        else { BotUtils.stopMove(client); if (BotUtils.selectHotbar(p, Items.NETHER_WART) && RotationUtils.aimAt(p, top, 10.0F)) { client.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(top, Direction.UP, sand, false)); p.swing(InteractionHand.MAIN_HAND); cooldown = humanDelay(3); } }
-    }
-
-    private void doHarvestCane(Minecraft client, LocalPlayer p) {
-        BotConfig.statusText = "Добыча тростника";
-        if (BotUtils.countItem(p, Items.SUGAR_CANE) >= 3) { BotUtils.stopMove(client); state = State.CRAFT_SUGAR; return; }
-        List<ItemEntity> drops = client.level.getEntitiesOfClass(ItemEntity.class, chunkBox, i -> i.getItem().is(Items.SUGAR_CANE) && i.isAlive());
-        if (!drops.isEmpty()) { Pathfinder3D.moveTo(client, p, drops.get(0).position(), chunkBox, 0.6); return; }
-        BlockPos cane = BotUtils.findSugarCane(client, p, chunkBox);
-        if (cane == null) { BotUtils.stopMove(client); state = BotUtils.countItem(p, Items.SUGAR_CANE) > 0 ? State.CRAFT_SUGAR : State.DECIDE; return; }
-        Vec3 center = RotationUtils.getHumanBlockPoint(cane);
-        if (p.getEyePosition().distanceTo(center) > 3.2) Pathfinder3D.moveTo(client, p, center, chunkBox, 2.5);
-        else { BotUtils.stopMove(client); if (RotationUtils.aimAt(p, center, 10.0F)) { client.gameMode.startDestroyBlock(cane, Direction.UP); p.swing(InteractionHand.MAIN_HAND); cooldown = humanDelay(3); } }
-    }
-
-    private void doCraftSugar(Minecraft client, LocalPlayer p) {
-        BotConfig.statusText = "Крафт сахара";
-        if (BotUtils.countItem(p, Items.SUGAR_CANE) == 0 || BotUtils.countItem(p, Items.SUGAR) >= 8) { if (client.screen instanceof InventoryScreen) p.closeContainer(); cooldown = humanDelay(3); state = State.DECIDE; return; }
-        if (!(client.screen instanceof InventoryScreen)) { client.setScreen(new InventoryScreen(p)); cooldown = humanDelay(3); return; }
-        for (int i = 9; i < 45; i++) if (p.inventoryMenu.getSlot(i).getItem().is(Items.SUGAR_CANE)) {
-            client.gameMode.handleInventoryMouseClick(p.inventoryMenu.containerId, i, 0, ClickType.PICKUP, p);
-            client.gameMode.handleInventoryMouseClick(p.inventoryMenu.containerId, 1, 0, ClickType.PICKUP, p);
-            client.gameMode.handleInventoryMouseClick(p.inventoryMenu.containerId, 0, 0, ClickType.QUICK_MOVE, p); cooldown = humanDelay(3); return;
-        }
-    }
-
-    private void doCraftMagma(Minecraft client, LocalPlayer p) {
-        BotConfig.statusText = "Крафт сгустка магмы";
-        if (BotUtils.countItem(p, Items.MAGMA_CREAM) >= 1 || BotUtils.countItem(p, Items.SLIME_BALL) == 0 || BotUtils.countItem(p, Items.BLAZE_POWDER) < 2) { if (client.screen instanceof InventoryScreen) p.closeContainer(); cooldown = humanDelay(3); state = State.DECIDE; return; }
-        if (!(client.screen instanceof InventoryScreen)) { client.setScreen(new InventoryScreen(p)); cooldown = humanDelay(3); return; }
-        var menu = p.inventoryMenu;
-        if (!menu.getSlot(1).hasItem()) for (int i = 9; i < 45; i++) if (menu.getSlot(i).getItem().is(Items.SLIME_BALL)) { client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.PICKUP, p); client.gameMode.handleInventoryMouseClick(menu.containerId, 1, 1, ClickType.PICKUP, p); client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.PICKUP, p); cooldown = humanDelay(3); return; }
-        if (!menu.getSlot(2).hasItem()) for (int i = 9; i < 45; i++) if (menu.getSlot(i).getItem().is(Items.BLAZE_POWDER)) { client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.PICKUP, p); client.gameMode.handleInventoryMouseClick(menu.containerId, 2, 1, ClickType.PICKUP, p); client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.PICKUP, p); cooldown = humanDelay(3); return; }
-        if (menu.getSlot(0).getItem().is(Items.MAGMA_CREAM)) { client.gameMode.handleInventoryMouseClick(menu.containerId, 0, 0, ClickType.QUICK_MOVE, p); cooldown = humanDelay(3); }
-    }
-    private void doFillWater(Minecraft client, LocalPlayer p) {
-        BotConfig.statusText = "Набираю воду";
-        int remW = Math.max(0, BotConfig.getTotalTarget() - totalWaterFilled);
-        int reqW = Math.min(3, remW);
-        if (BotUtils.countWaterBottles(p) >= Math.max(1, reqW) || BotUtils.countItem(p, Items.GLASS_BOTTLE) == 0 || reqW == 0) {
-            BotUtils.stopMove(client);
-            state = (BotUtils.countWaterBottles(p) > 0) ? State.BREW_POTIONS : State.DECIDE;
-            return;
-        }
-        BlockPos water = BotUtils.findWater(client, p, chunkBox);
-        if (water == null) { BotUtils.stopMove(client); BotConfig.statusText = "Нет воды/котла!"; return; }
-        Vec3 target = Vec3.atBottomCenterOf(water).add(0, 0.75, 0);
-        if (p.getEyePosition().distanceTo(target) > 3.0) Pathfinder3D.moveTo(client, p, target, chunkBox, 2.0);
-        else {
-            BotUtils.stopMove(client);
-            if (RotationUtils.aimAt(p, target, 8.0F) && BotUtils.selectHotbar(p, Items.GLASS_BOTTLE)) {
-                if (client.level.getBlockState(water).is(net.minecraft.world.level.block.Blocks.WATER_CAULDRON)) client.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(target, Direction.UP, water, false));
-                else client.gameMode.useItem(p, InteractionHand.MAIN_HAND);
-                p.swing(InteractionHand.MAIN_HAND); cooldown = humanDelay(5);
-            }
-        }
-    }
-
-    private void doBrew(Minecraft client, LocalPlayer p) {
-        BotConfig.PotionType type = BotConfig.currentStandType;
-        BotConfig.BrewMode mode = BotConfig.getModeFor(type);
-        BotConfig.statusText = "Варка: " + type.label;
-        if (client.screen instanceof BrewingStandScreen screen) {
-            BrewingStandMenu menu = screen.getMenu();
-            if (menu.getFuel() <= 0) {
-                if (moveOne(client, p, menu, Items.BLAZE_POWDER, 4, false)) return;
-                p.closeContainer(); cooldown = humanDelay(4); state = State.RESTOCK_CHEST; return;
-            }
-            if (menu.getBrewingTicks() > 0) {
-                if (targetStandPos != null) standReadyTick.put(targetStandPos, tickCounter + menu.getBrewingTicks() + 10);
-                p.closeContainer(); cooldown = humanDelay(4); state = State.DECIDE; return;
-            }
-            int bottleCount = 0; boolean allDone = true;
-            for (int s = 0; s < 3; s++) {
-                ItemStack st = menu.getSlot(s).getItem();
-                if (!st.isEmpty()) { bottleCount++; if (!BotUtils.isBrewCompleteFor(st, type)) allDone = false; }
-            }
-            if (bottleCount > 0 && allDone) {
-                for (int s = 0; s < 3; s++) if (menu.getSlot(s).hasItem()) {
-                    client.gameMode.handleInventoryMouseClick(menu.containerId, s, 0, ClickType.QUICK_MOVE, p); cooldown = humanDelay(3); return;
-                }
-            }
-            if (bottleCount < 3 && BotUtils.countWaterBottles(p) > 0) {
-                for (int s = 0; s < 3; s++) if (!menu.getSlot(s).hasItem() && moveOne(client, p, menu, null, s, true)) { totalWaterFilled++; return; }
-            }
-            if (!menu.getSlot(3).hasItem() && bottleCount > 0) {
-                Item nextIng = null;
-                for (int s = 0; s < 3; s++) if (menu.getSlot(s).hasItem()) { nextIng = getNextBrewIng(menu.getSlot(s).getItem(), type, mode); break; }
-                if (nextIng != null && !moveOne(client, p, menu, nextIng, 3, false)) { p.closeContainer(); cooldown = humanDelay(4); state = State.RESTOCK_CHEST; return; }
-            }
-            cooldown = humanDelay(4); return;
-        }
-        if (targetStandPos == null) { state = State.DECIDE; return; }
-        openBlock(client, p, targetStandPos);
-    }
-    private Item getNextBrewIng(ItemStack b, BotConfig.PotionType type, BotConfig.BrewMode mode) {
-        if (BotUtils.isWaterBottle(b)) return Items.NETHER_WART;
-        if (!BotUtils.isPotionOfType(b, type)) return switch (type) { case TURTLE -> Items.TURTLE_HELMET; case SPEED -> Items.SUGAR; case STRENGTH -> Items.BLAZE_POWDER; case FIRE_RESISTANCE -> Items.MAGMA_CREAM; };
-        var pc = b.get(net.minecraft.core.component.DataComponents.POTION_CONTENTS);
-        boolean isStrong = pc != null && (pc.is(net.minecraft.world.item.alchemy.Potions.STRONG_TURTLE_MASTER) || pc.is(net.minecraft.world.item.alchemy.Potions.STRONG_SWIFTNESS) || pc.is(net.minecraft.world.item.alchemy.Potions.STRONG_STRENGTH));
-        boolean isLong = pc != null && (pc.is(net.minecraft.world.item.alchemy.Potions.LONG_TURTLE_MASTER) || pc.is(net.minecraft.world.item.alchemy.Potions.LONG_SWIFTNESS) || pc.is(net.minecraft.world.item.alchemy.Potions.LONG_STRENGTH) || pc.is(net.minecraft.world.item.alchemy.Potions.LONG_FIRE_RESISTANCE));
-        if (mode == BotConfig.BrewMode.STRONG && !isStrong) return Items.GLOWSTONE_DUST;
-        if (mode == BotConfig.BrewMode.EXTENDED && !isLong) return Items.REDSTONE;
-        if (BotConfig.splash && b.is(Items.POTION)) return Items.GUNPOWDER;
-        return null;
-    }
-
-    private boolean moveOne(Minecraft client, LocalPlayer p, BrewingStandMenu menu, Item item, int slot, boolean water) {
-        for (int i = 5; i < menu.slots.size(); i++) {
-            ItemStack st = menu.getSlot(i).getItem();
-            if (water ? BotUtils.isWaterBottle(st) : st.is(item)) {
-                client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.PICKUP, p);
-                client.gameMode.handleInventoryMouseClick(menu.containerId, slot, 1, ClickType.PICKUP, p);
-                client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.PICKUP, p);
-                cooldown = humanDelay(3); return true;
-            }
-        }
-        return false;
-    }
-
-    private void doStoreStorage(Minecraft client, LocalPlayer p) {
-        BotConfig.statusText = "Складываю в bocha/шалкер";
-        if (client.screen instanceof ShulkerBoxScreen || client.screen instanceof ContainerScreen) {
-            var menu = client.player.containerMenu;
-            int maxStack = BotConfig.getMaxStorageStack();
-            boolean hasFreeSpace = false;
-            for (int i = 0; i < 27; i++) {
-                ItemStack slotSt = menu.getSlot(i).getItem();
-                if (slotSt.isEmpty() || slotSt.getCount() < maxStack) { hasFreeSpace = true; break; }
-            }
-            if (!hasFreeSpace && currentStoragePos != null) {
-                fullStorages.add(currentStoragePos); activeStoragePos = null; p.closeContainer(); cooldown = humanDelay(4); return;
-            }
-            for (int i = 27; i < menu.slots.size(); i++) {
-                ItemStack st = menu.getSlot(i).getItem();
-                if (st.is(Items.TURTLE_HELMET) || BotUtils.isAnyFinishedPotion(st)) {
+                if ((st.is(Items.TURTLE_HELMET) && BotConfig.modeTurtle == BotConfig.BrewMode.HELMET_ONLY) || BotUtils.isAnyFinishedPotion(st)) {
                     for (int s = 0; s < 27; s++) {
                         ItemStack targetSt = menu.getSlot(s).getItem();
                         if (targetSt.isEmpty() || (ItemStack.isSameItemSameComponents(st, targetSt) && targetSt.getCount() < maxStack)) {
